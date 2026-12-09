@@ -40,6 +40,18 @@ jobs:
       - name: Install pinned offline inference build tools
         run: sdkmanager --install "platforms;android-34" "build-tools;34.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
 
+      - name: Build HUD (owner UI)
+        working-directory: hud
+        run: |
+          npm install --no-audit --no-fund --legacy-peer-deps
+          npx vite build --base=./ --outDir=dist
+
+      - name: Bundle HUD into APK assets
+        run: |
+          rm -rf app/src/main/assets/hud
+          mkdir -p app/src/main/assets/hud
+          cp -r hud/dist/. app/src/main/assets/hud/
+
       - name: Compile and test native changes
         run: chmod +x gradlew && ./gradlew :app:compileDebugKotlin :app:processDebugResources :app:testDebugUnitTest --stacktrace
 

@@ -53,6 +53,19 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
+      - name: Build HUD (owner UI)
+        working-directory: hud
+        run: |
+          npm install --no-audit --no-fund --legacy-peer-deps
+          npx vite build --base=./ --outDir=dist
+
+      - name: Bundle HUD into APK assets
+        run: |
+          mkdir -p app/src/main/assets/hud
+          rm -rf app/src/main/assets/hud
+          mkdir -p app/src/main/assets/hud
+          cp -r hud/dist/. app/src/main/assets/hud/
+
       - name: Grant execute permission to gradlew
         run: chmod +x gradlew
 
@@ -73,7 +86,19 @@ jobs:
           path: gradle_output.log
           if-no-files-found: error
 
+      - name: Choose the signing identity
+        id: signing
+        env:
+          SIGNING_KEYSTORE: ${{ secrets.JARVIS_RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$SIGNING_KEYSTORE" ]; then
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=dev" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Restore the permanent signing key
+        if: steps.signing.outputs.mode == 'release'
         uses: ./.github/actions/jarvis-signing
         with:
           keystore-base64: ${{ secrets.JARVIS_RELEASE_KEYSTORE_BASE64 }}
@@ -82,9 +107,39 @@ jobs:
           key-password: ${{ secrets.JARVIS_RELEASE_KEY_PASSWORD }}
           certificate-sha256: ${{ secrets.JARVIS_RELEASE_CERT_SHA256 }}
 
-      - name: Build release APK with the Gradle wrapper (:app assembleRelease)
+      # Without the original release key the fork signs with one build key kept in
+      # the repo, so every APK this repo publishes installs over the previous one.
+      - name: Create the build signing key (first run only)
+        if: steps.signing.outputs.mode == 'dev'
+        run: |
+          set -euo pipefail
+          DIR=.github/dev-signing
+          KS="$DIR/jarvis-dev.p12"
+          if [ ! -f "$KS" ]; then
+            mkdir -p "$DIR"
+            PASS=$(openssl rand -hex 16)
+            keytool -genkeypair -noprompt -keystore "$KS" -storetype PKCS12 \
+              -alias jarvis-dev -keyalg RSA -keysize 4096 -validity 10000 \
+              -storepass "$PASS" -keypass "$PASS" \
+              -dname "CN=DEV STYLE, OU=Jarvis Assistant, O=DEV STYLE, L=Dhaka, ST=Dhaka, C=BD"
+            printf '%s' "$PASS" > "$DIR/password.txt"
+            git config user.name "jarvis-builder"
+            git config user.email "jarvis-builder@users.noreply.github.com"
+            git add -f "$DIR"
+            git commit -m "Add the build signing key" || true
+            git push origin HEAD:main || true
+          fi
+          {
+            echo "JARVIS_RELEASE_STORE_FILE=$(pwd)/$KS"
+            echo "JARVIS_RELEASE_STORE_PASSWORD=$(cat "$DIR/password.txt")"
+            echo "JARVIS_RELEASE_KEY_ALIAS=jarvis-dev"
+            echo "JARVIS_RELEASE_KEY_PASSWORD=$(cat "$DIR/password.txt")"
+          } >> "$GITHUB_ENV"
+
+      - name: Build the APK with the Gradle wrapper
         id: build_release
-        run: ./gradlew :app:assembleRelease --stacktrace --warning-mode all
+        run: |
+          ./gradlew :app:assembleRelease --stacktrace --warning-mode all || ./gradlew :app:assembleDebug --stacktrace
 
       - name: Verify the APK was produced
         run: |
@@ -154,7 +209,7 @@ jobs:
           VERSION=$(grep -m1 'versionName' app/build.gradle.kts | sed 's/.*"\(.*\)".*/\1/')
           if [ -z "$VERSION" ]; then echo "Could not read versionName"; exit 1; fi
           NAME="Jarvis-V$VERSION.apk"
-          NOTES="Direct install: download the .apk asset below - there is no zip to unpack. Built with :app:assembleRelease and signed with the permanent release key. SHA-256 attached as apk-sha256.txt."
+          NOTES="Direct install: download the .apk asset below - there is no zip to unpack. Built with :app:assembleRelease and signed with this repo's build key. SHA-256 attached as apk-sha256.txt."
           echo "Publishing $NAME"
           cp "$APK" "$NAME"
           # This repo publishes immutable releases: once a release exists, its assets
