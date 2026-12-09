@@ -34,6 +34,7 @@ import {
 import { decodePcm24kToBuffer, floatTo16BitPcmBase64 } from "./utils/audio";
 import { apiUrl, liveWsUrl } from "./utils/api";
 import { isStopCommand } from "./utils/voiceIntelligence";
+import { useKeyboardInset } from "./hooks/useKeyboardInset";
 import {
   executeHudAction,
   isSafeActionHref,
@@ -106,6 +107,7 @@ function nowTime() {
 
 export default function App() {
   const [micOn, setMicOn] = useState(false);
+  const keyboardInset = useKeyboardInset();
   const [liveStatus, setLiveStatus] = useState<LiveStatus>("idle");
   const [audioLevel, setAudioLevel] = useState(0);
   const [openSheet, setOpenSheet] = useState<HudSheetType>(null);
