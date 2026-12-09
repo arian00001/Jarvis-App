@@ -1,0 +1,301 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Base App Theme: Holographic HUD (Dark Cyan) -->
+    <style name="Theme.JarvisAssistant" parent="Theme.JarvisAssistant.Light" />
+
+    <!-- 1. LIGHT THEME - WHITE NEO-GLASS EDITION (default design system) -->
+    <style name="Theme.JarvisAssistant.Light" parent="Theme.Material3.Light.NoActionBar">
+        <item name="android:statusBarColor">#FFFFFF</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">#FFFFFF</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowBackground">#FFFFFF</item>
+        <item name="android:fontFamily">@font/poppins</item>
+        <item name="fontFamily">@font/poppins</item>
+        <item name="colorPrimary">#000000</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSurface">#FFFFFF</item>
+        <item name="colorOnSurface">#000000</item>
+
+        <item name="themeBg">#FFFFFF</item>
+        <item name="themeSurface">#FAFAFA</item>
+        <item name="themeCardBg">#F2FFFFFF</item>
+        <item name="themeCardBorder">#1A000000</item>
+        <item name="themeCardGlassStart">#FFFFFFFF</item>
+        <item name="themeCardGlassEnd">#E6FFFFFF</item>
+        <item name="themeDockBg">#FAFFFFFF</item>
+        <item name="themeDockGlassStart">#FFFFFFFF</item>
+        <item name="themeDockGlassEnd">#E6FFFFFF</item>
+        <item name="themeDockBorder">#22000000</item>
+        <item name="themeGlassSpecular">#FFFFFF</item>
+        <item name="themeChipBg">#F0F0F0</item>
+        <item name="themeInputBg">#F5F5F5</item>
+        <item name="themeGlowBlob1">@drawable/bg_liquid_glow_lime_1</item>
+        <item name="themeGlowBlob2">@drawable/bg_liquid_glow_lime_2</item>
+        <item name="themeGlowBlob3">@drawable/bg_liquid_glow_lime_3</item>
+
+        <item name="themeTextPrimary">#000000</item>
+        <item name="themeTextSecondary">#333333</item>
+        <item name="themeTextMuted">#808080</item>
+        <item name="themeAccent1">#000000</item>
+        <item name="themeAccent2">#111111</item>
+        <item name="themeAccent3">#333333</item>
+        <item name="themeAccent">#000000</item>
+        <item name="themeAccentLight">#EFEFEF</item>
+    </style>
+
+    <!-- 2. DARK THEME - HOLOGRAPHIC CYAN EDITION -->
+    <style name="Theme.JarvisAssistant.Dark" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:statusBarColor">#000000</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowBackground">#000000</item>
+        <item name="android:fontFamily">@font/poppins</item>
+        <item name="fontFamily">@font/poppins</item>
+        <item name="colorPrimary">#FFFFFF</item>
+        <item name="colorOnPrimary">#000000</item>
+        <item name="colorSurface">#0A0A0A</item>
+        <item name="colorOnSurface">#FFFFFF</item>
+
+        <item name="themeBg">#000000</item>
+        <item name="themeSurface">#0A0A0A</item>
+        <item name="themeCardBg">#F20F0F0F</item>
+        <item name="themeCardBorder">#26FFFFFF</item>
+        <item name="themeCardGlassStart">#14FFFFFF</item>
+        <item name="themeCardGlassEnd">#08FFFFFF</item>
+        <item name="themeDockBg">#F2000000</item>
+        <item name="themeDockGlassStart">#1AFFFFFF</item>
+        <item name="themeDockGlassEnd">#0AFFFFFF</item>
+        <item name="themeDockBorder">#33FFFFFF</item>
+        <item name="themeGlassSpecular">#33FFFFFF</item>
+        <item name="themeChipBg">#1AFFFFFF</item>
+        <item name="themeInputBg">#0F0F0F</item>
+        <item name="themeGlowBlob1">@drawable/bg_liquid_glow_dark_1</item>
+        <item name="themeGlowBlob2">@drawable/bg_liquid_glow_dark_2</item>
+        <item name="themeGlowBlob3">@drawable/bg_liquid_glow_dark_3</item>
+
+        <item name="themeTextPrimary">#FFFFFF</item>
+        <item name="themeTextSecondary">#B3B3B3</item>
+        <item name="themeTextMuted">#808080</item>
+        <item name="themeAccent1">#FFFFFF</item>
+        <item name="themeAccent2">#E6E6E6</item>
+        <item name="themeAccent3">#B3B3B3</item>
+        <item name="themeAccent">#FFFFFF</item>
+        <item name="themeAccentLight">#1A1A1A</item>
+    </style>
+
+    <!-- 3. RED THEME - LIQUID RUBY GLASS EDITION -->
+    <style name="Theme.JarvisAssistant.Red" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:statusBarColor">#000000</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowBackground">#000000</item>
+        <item name="android:fontFamily">@font/poppins</item>
+        <item name="fontFamily">@font/poppins</item>
+        <item name="colorPrimary">#FFFFFF</item>
+        <item name="colorOnPrimary">#000000</item>
+        <item name="colorSurface">#0A0A0A</item>
+        <item name="colorOnSurface">#FFFFFF</item>
+
+        <item name="themeBg">#000000</item>
+        <item name="themeSurface">#0A0A0A</item>
+        <item name="themeCardBg">#F20F0F0F</item>
+        <item name="themeCardBorder">#26FFFFFF</item>
+        <item name="themeCardGlassStart">#14FFFFFF</item>
+        <item name="themeCardGlassEnd">#08FFFFFF</item>
+        <item name="themeDockBg">#F2000000</item>
+        <item name="themeDockGlassStart">#1AFFFFFF</item>
+        <item name="themeDockGlassEnd">#0AFFFFFF</item>
+        <item name="themeDockBorder">#33FFFFFF</item>
+        <item name="themeGlassSpecular">#33FFFFFF</item>
+        <item name="themeChipBg">#1AFFFFFF</item>
+        <item name="themeInputBg">#0F0F0F</item>
+        <item name="themeGlowBlob1">@drawable/bg_liquid_glow_red_1</item>
+        <item name="themeGlowBlob2">@drawable/bg_liquid_glow_red_2</item>
+        <item name="themeGlowBlob3">@drawable/bg_liquid_glow_red_3</item>
+
+        <item name="themeTextPrimary">#FFFFFF</item>
+        <item name="themeTextSecondary">#B3B3B3</item>
+        <item name="themeTextMuted">#808080</item>
+        <item name="themeAccent1">#FFFFFF</item>
+        <item name="themeAccent2">#E6E6E6</item>
+        <item name="themeAccent3">#B3B3B3</item>
+        <item name="themeAccent">#FFFFFF</item>
+        <item name="themeAccentLight">#1A1A1A</item>
+    </style>
+
+    <!-- 6. HUD THEME - HOLOGRAPHIC ARC REACTOR (DARK CYAN) EDITION -->
+    <style name="Theme.JarvisAssistant.Hud" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:statusBarColor">#000000</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowBackground">#000000</item>
+        <item name="android:fontFamily">@font/poppins</item>
+        <item name="fontFamily">@font/poppins</item>
+        <item name="colorPrimary">#FFFFFF</item>
+        <item name="colorOnPrimary">#000000</item>
+        <item name="colorSurface">#0A0A0A</item>
+        <item name="colorOnSurface">#FFFFFF</item>
+
+        <item name="themeBg">#000000</item>
+        <item name="themeSurface">#0A0A0A</item>
+        <item name="themeCardBg">#F20F0F0F</item>
+        <item name="themeCardBorder">#26FFFFFF</item>
+        <item name="themeCardGlassStart">#14FFFFFF</item>
+        <item name="themeCardGlassEnd">#08FFFFFF</item>
+        <item name="themeDockBg">#F2000000</item>
+        <item name="themeDockGlassStart">#1AFFFFFF</item>
+        <item name="themeDockGlassEnd">#0AFFFFFF</item>
+        <item name="themeDockBorder">#33FFFFFF</item>
+        <item name="themeGlassSpecular">#33FFFFFF</item>
+        <item name="themeChipBg">#1AFFFFFF</item>
+        <item name="themeInputBg">#0F0F0F</item>
+        <item name="themeGlowBlob1">@drawable/bg_liquid_glow_dark_1</item>
+        <item name="themeGlowBlob2">@drawable/bg_liquid_glow_dark_2</item>
+        <item name="themeGlowBlob3">@drawable/bg_liquid_glow_dark_3</item>
+
+        <item name="themeTextPrimary">#FFFFFF</item>
+        <item name="themeTextSecondary">#B3B3B3</item>
+        <item name="themeTextMuted">#808080</item>
+        <item name="themeAccent1">#FFFFFF</item>
+        <item name="themeAccent2">#E6E6E6</item>
+        <item name="themeAccent3">#B3B3B3</item>
+        <item name="themeAccent">#FFFFFF</item>
+        <item name="themeAccentLight">#1A1A1A</item>
+    </style>
+
+    <!-- 4. SUNSET THEME - LIQUID SUNSET GLASS EDITION -->
+    <style name="Theme.JarvisAssistant.Sunset" parent="Theme.Material3.Light.NoActionBar">
+        <item name="android:statusBarColor">#FFFFFF</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">#FFFFFF</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowBackground">#FFFFFF</item>
+        <item name="android:fontFamily">@font/poppins</item>
+        <item name="fontFamily">@font/poppins</item>
+        <item name="colorPrimary">#000000</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSurface">#FFFFFF</item>
+        <item name="colorOnSurface">#000000</item>
+
+        <item name="themeBg">#FFFFFF</item>
+        <item name="themeSurface">#FAFAFA</item>
+        <item name="themeCardBg">#F2FFFFFF</item>
+        <item name="themeCardBorder">#1A000000</item>
+        <item name="themeCardGlassStart">#FFFFFFFF</item>
+        <item name="themeCardGlassEnd">#E6FFFFFF</item>
+        <item name="themeDockBg">#FAFFFFFF</item>
+        <item name="themeDockGlassStart">#FFFFFFFF</item>
+        <item name="themeDockGlassEnd">#E6FFFFFF</item>
+        <item name="themeDockBorder">#22000000</item>
+        <item name="themeGlassSpecular">#FFFFFF</item>
+        <item name="themeChipBg">#F0F0F0</item>
+        <item name="themeInputBg">#F5F5F5</item>
+        <item name="themeGlowBlob1">@drawable/bg_liquid_glow_sunset_1</item>
+        <item name="themeGlowBlob2">@drawable/bg_liquid_glow_sunset_2</item>
+        <item name="themeGlowBlob3">@drawable/bg_liquid_glow_sunset_3</item>
+
+        <item name="themeTextPrimary">#000000</item>
+        <item name="themeTextSecondary">#333333</item>
+        <item name="themeTextMuted">#808080</item>
+        <item name="themeAccent1">#000000</item>
+        <item name="themeAccent2">#111111</item>
+        <item name="themeAccent3">#333333</item>
+        <item name="themeAccent">#000000</item>
+        <item name="themeAccentLight">#EFEFEF</item>
+    </style>
+
+    <!-- 5. CUSTOM LIGHT - LIQUID GLASS -->
+    <style name="Theme.JarvisAssistant.CustomLight" parent="Theme.Material3.Light.NoActionBar">
+        <item name="android:statusBarColor">#FFFFFF</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">#FFFFFF</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowBackground">#FFFFFF</item>
+        <item name="android:fontFamily">@font/poppins</item>
+        <item name="fontFamily">@font/poppins</item>
+        <item name="android:colorBackground">@android:color/transparent</item>
+        <item name="colorPrimary">#000000</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSurface">#FFFFFF</item>
+        <item name="colorOnSurface">#000000</item>
+
+        <item name="themeBg">#FFFFFF</item>
+        <item name="themeSurface">#FAFAFA</item>
+        <item name="themeCardBg">#F2FFFFFF</item>
+        <item name="themeCardBorder">#1A000000</item>
+        <item name="themeCardGlassStart">#FFFFFFFF</item>
+        <item name="themeCardGlassEnd">#E6FFFFFF</item>
+        <item name="themeDockBg">#FAFFFFFF</item>
+        <item name="themeDockGlassStart">#FFFFFFFF</item>
+        <item name="themeDockGlassEnd">#E6FFFFFF</item>
+        <item name="themeDockBorder">#22000000</item>
+        <item name="themeGlassSpecular">#FFFFFF</item>
+        <item name="themeChipBg">#F0F0F0</item>
+        <item name="themeInputBg">#F5F5F5</item>
+        <item name="themeGlowBlob1">@drawable/bg_liquid_glow_light_1</item>
+        <item name="themeGlowBlob2">@drawable/bg_liquid_glow_light_2</item>
+        <item name="themeGlowBlob3">@drawable/bg_liquid_glow_light_3</item>
+
+        <item name="themeTextPrimary">#000000</item>
+        <item name="themeTextSecondary">#333333</item>
+        <item name="themeTextMuted">#808080</item>
+        <item name="themeAccent1">#000000</item>
+        <item name="themeAccent2">#111111</item>
+        <item name="themeAccent3">#333333</item>
+        <item name="themeAccent">#000000</item>
+        <item name="themeAccentLight">#EFEFEF</item>
+    </style>
+
+    <!-- 6. CUSTOM DARK - LIQUID GLASS -->
+    <style name="Theme.JarvisAssistant.CustomDark" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:statusBarColor">#000000</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowBackground">#000000</item>
+        <item name="android:fontFamily">@font/poppins</item>
+        <item name="fontFamily">@font/poppins</item>
+        <item name="android:colorBackground">@android:color/transparent</item>
+        <item name="colorPrimary">#FFFFFF</item>
+        <item name="colorOnPrimary">#000000</item>
+        <item name="colorSurface">#0A0A0A</item>
+        <item name="colorOnSurface">#FFFFFF</item>
+
+        <item name="themeBg">#000000</item>
+        <item name="themeSurface">#0A0A0A</item>
+        <item name="themeCardBg">#F20F0F0F</item>
+        <item name="themeCardBorder">#26FFFFFF</item>
+        <item name="themeCardGlassStart">#14FFFFFF</item>
+        <item name="themeCardGlassEnd">#08FFFFFF</item>
+        <item name="themeDockBg">#F2000000</item>
+        <item name="themeDockGlassStart">#1AFFFFFF</item>
+        <item name="themeDockGlassEnd">#0AFFFFFF</item>
+        <item name="themeDockBorder">#33FFFFFF</item>
+        <item name="themeGlassSpecular">#33FFFFFF</item>
+        <item name="themeChipBg">#1AFFFFFF</item>
+        <item name="themeInputBg">#0F0F0F</item>
+        <item name="themeGlowBlob1">@drawable/bg_liquid_glow_dark_1</item>
+        <item name="themeGlowBlob2">@drawable/bg_liquid_glow_dark_2</item>
+        <item name="themeGlowBlob3">@drawable/bg_liquid_glow_dark_3</item>
+
+        <item name="themeTextPrimary">#FFFFFF</item>
+        <item name="themeTextSecondary">#B3B3B3</item>
+        <item name="themeTextMuted">#808080</item>
+        <item name="themeAccent1">#FFFFFF</item>
+        <item name="themeAccent2">#E6E6E6</item>
+        <item name="themeAccent3">#B3B3B3</item>
+        <item name="themeAccent">#FFFFFF</item>
+        <item name="themeAccentLight">#1A1A1A</item>
+    </style>
+
+    <!-- Legacy style aliases -->
+    <style name="Theme.JarvisAssistant.PearlWhite" parent="Theme.JarvisAssistant.Light" />
+    <style name="Theme.JarvisAssistant.MidnightOnyx" parent="Theme.JarvisAssistant.Dark" />
+    <style name="Theme.JarvisAssistant.CyberpunkNeon" parent="Theme.JarvisAssistant.Dark" />
+    <style name="Theme.JarvisAssistant.EmeraldObsidian" parent="Theme.JarvisAssistant.Dark" />
+    <style name="Theme.JarvisAssistant.RoseGold" parent="Theme.JarvisAssistant.Sunset" />
+</resources>

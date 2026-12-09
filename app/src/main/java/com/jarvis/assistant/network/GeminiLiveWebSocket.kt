@@ -1,0 +1,1266 @@
+package com.jarvis.assistant.network
+
+import android.util.Base64
+import android.util.Log
+import com.jarvis.assistant.data.model.*
+import kotlinx.coroutines.*
+import okhttp3.*
+import okio.ByteString
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+
+class GeminiLiveWebSocket(
+    private val apiKey: String,
+    private val model: String,
+    private val voiceName: String,
+    private val systemPrompt: String,
+    private val listener: Listener
+) {
+    interface Listener {
+        fun onConnectionStateChanged(status: String)
+        fun onAudioDataReceived(pcmData: ByteArray)
+        fun onAssistantTextReceived(textChunk: String)
+        fun onUserTextReceived(textChunk: String)
+        fun onInterrupted()
+        fun onTurnCompleted()
+        fun onError(message: String, isFatal: Boolean = false, errorCode: String? = null)
+        fun onToolCall(callId: String, name: String, args: JSONObject)
+    }
+
+    companion object {
+        private const val TAG = "GeminiLiveWebSocket"
+        // Shared OkHttpClient across all sessions — reuses connection pool, DNS cache, and TLS sessions
+        private val sharedClient = OkHttpClient.Builder()
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .pingInterval(60, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val client = sharedClient
+    private val spokenLanguageTurn = StringBuilder()
+
+    // Multi-key: when one key's quota ends, the next saved key takes over this same session.
+    private var activeKey: String = apiKey
+    private var keySwitchAttempts = 0
+
+    private var activeModel: String = when (model) {
+        GeminiConstants.MODEL_3_8_LIVE -> GeminiConstants.MODEL_3_1_FLASH
+        GeminiConstants.MODEL_3_8_LIVE_THINKING -> GeminiConstants.MODEL_3_1_FLASH
+        else -> if (model.isNotBlank() && !model.contains("2.5")) model else GeminiConstants.DEFAULT_MODEL
+    }
+
+    private var webSocket: WebSocket? = null
+    private val isConnected = AtomicBoolean(false)
+    // Last final input transcription forwarded this turn; prevents the server re-sending the
+    // same final transcription from creating duplicate user-text fragments.
+    private var lastFinalInputTranscription = ""
+    private val isSetupComplete = AtomicBoolean(false)
+    private val isManuallyStopped = AtomicBoolean(false)
+    private var coroutineScope: CoroutineScope? = null
+
+    private var sessionRenewalJob: Job? = null
+    private var reconnectJob: Job? = null
+    private var reconnectAttempts = 0
+    var promptProvider: (() -> String)? = null
+
+    fun isSessionReady(): Boolean = isConnected.get() && isSetupComplete.get()
+
+    fun connect(scope: CoroutineScope) {
+        coroutineScope = scope
+        isManuallyStopped.set(false)
+        initiateConnection()
+    }
+
+    private fun initiateConnection() {
+        if (apiKey.isBlank()) {
+            Log.e(TAG, "Gemini API Key is empty. Aborting connection.")
+            listener.onError("Gemini API Key is missing. Please configure it in Settings.", isFatal = true, errorCode = "API_KEY_MISSING")
+            listener.onConnectionStateChanged("OFFLINE")
+            return
+        }
+
+        listener.onConnectionStateChanged("CONNECTING...")
+
+        try {
+            val url = "${GeminiConstants.WS_BASE_URL}?key=$activeKey"
+            val request = Request.Builder()
+                .url(url)
+                .build()
+
+            webSocket = client.newWebSocket(request, object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    Log.d(TAG, "WebSocket connected to Gemini Live. Sending BidiSetup...")
+                    isConnected.set(true)
+                    isSetupComplete.set(false)
+                    listener.onConnectionStateChanged("CONFIGURING...")
+                    // Send setup message FIRST before enabling audio streaming
+                    sendSetupMessage(webSocket)
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    handleIncomingMessage(text)
+                }
+
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    handleIncomingMessage(bytes.utf8())
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    Log.d(TAG, "WebSocket closing: $code / $reason")
+                    webSocket.close(1000, null)
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    Log.d(TAG, "WebSocket closed: $code / $reason")
+                    isConnected.set(false)
+                    isSetupComplete.set(false)
+                    stopTimers()
+
+                    val isApiKeyError = reason.contains("API_KEY_INVALID", ignoreCase = true) ||
+                                       reason.contains("API key not valid", ignoreCase = true) ||
+                                       reason.contains("API key", ignoreCase = true) ||
+                                       reason.contains("key invalid", ignoreCase = true)
+                    if (isApiKeyError) {
+                        Log.e(TAG, "Gemini rejected session due to invalid API key (code=$code, reason=$reason)")
+                        if (trySwitchToNextKey()) { scheduleReconnect(); return }
+                        listener.onError("Invalid API Key: Google rejected the key. Please verify your Gemini API key in Settings.", isFatal = true, errorCode = "API_KEY_INVALID")
+                        listener.onConnectionStateChanged("ERROR • INVALID KEY")
+                        return
+                    }
+
+                    val isQuotaError = reason.contains("RESOURCE_EXHAUSTED", ignoreCase = true) ||
+                                       reason.contains("quota", ignoreCase = true)
+                    if (isQuotaError) {
+                        if (trySwitchToNextKey()) { scheduleReconnect(); return }
+                        Log.w(TAG, "Gemini rate-limited or connection collision (code=$code, reason=$reason). Retrying in cooldown...")
+                        listener.onConnectionStateChanged("RATE LIMIT • RETRYING SOON")
+                        scheduleReconnect(quota = true)
+                        return
+                    }
+
+                    if (code == 1008) {
+                        val isModelError = reason.contains("BidiGenerateContent", ignoreCase = true) ||
+                                           reason.contains("not found", ignoreCase = true) ||
+                                           reason.contains("not supported", ignoreCase = true)
+                        if (isModelError) {
+                            if (activeModel != GeminiConstants.MODEL_3_8_LIVE) {
+                                Log.w(TAG, "Model $activeModel rejected by Gemini ($reason). Auto-falling back to ${GeminiConstants.MODEL_3_8_LIVE}")
+                                activeModel = GeminiConstants.MODEL_3_8_LIVE
+                                listener.onConnectionStateChanged("RECONNECTING...")
+                                scheduleReconnect()
+                                return
+                            }
+                        }
+                        // DEV STYLE: transient aborts/timeouts must not pop the red error card - reconnect quietly.
+                        val isTransientAbort = reason.isBlank() || reason.contains("abort", ignoreCase = true) || reason.contains("timeout", ignoreCase = true)
+                        if (isTransientAbort) {
+                            Log.w(TAG, "Transient Gemini close ($code, $reason) - reconnecting quietly")
+                            listener.onConnectionStateChanged("RECONNECTING...")
+                            scheduleReconnect()
+                            return
+                        }
+                        listener.onError("Gemini setup was rejected: $reason", isFatal = true, errorCode = "SETUP_REJECTED")
+                        listener.onConnectionStateChanged("OFFLINE")
+                    } else if (!isManuallyStopped.get()) {
+                        listener.onConnectionStateChanged("RECONNECTING...")
+                        scheduleReconnect()
+                    } else {
+                        listener.onConnectionStateChanged("OFFLINE")
+                    }
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    val code = response?.code ?: 0
+                    val responseBody = try { response?.body?.string() } catch (_: Exception) { null }
+                    val errorMsg = t.message ?: "WebSocket connection failure"
+                    Log.e(TAG, "WebSocket failure: code=$code, errorMsg=$errorMsg, body=$responseBody", t)
+                    isConnected.set(false)
+                    isSetupComplete.set(false)
+                    stopTimers()
+
+                    val isApiKeyError = code == 400 || code == 401 || code == 403 ||
+                            errorMsg.contains("400") || errorMsg.contains("403") || errorMsg.contains("401") ||
+                            errorMsg.contains("API_KEY_INVALID", ignoreCase = true) ||
+                            errorMsg.contains("API key not valid", ignoreCase = true) ||
+                            (responseBody?.contains("API_KEY_INVALID", ignoreCase = true) == true) ||
+                            (responseBody?.contains("API key not valid", ignoreCase = true) == true)
+
+                    val isQuotaError = code == 429 ||
+                            errorMsg.contains("429") ||
+                            errorMsg.contains("RESOURCE_EXHAUSTED", ignoreCase = true) ||
+                            errorMsg.contains("quota", ignoreCase = true) ||
+                            (responseBody?.contains("RESOURCE_EXHAUSTED", ignoreCase = true) == true)
+
+                    if (isApiKeyError) {
+                        Log.e(TAG, "Fatal failure: Invalid API Key (HTTP $code: $errorMsg)")
+                        if (trySwitchToNextKey()) { scheduleReconnect(); return }
+                        listener.onError("Invalid API Key: Google rejected the key. Please verify your Gemini API key in Settings.", isFatal = true, errorCode = "API_KEY_INVALID")
+                        listener.onConnectionStateChanged("ERROR • INVALID KEY")
+                        return
+                    }
+
+                    if (isQuotaError) {
+                        if (trySwitchToNextKey()) { scheduleReconnect(); return }
+                        val retryAfterMs = response?.header("Retry-After")?.trim()?.toLongOrNull()?.times(1000L) ?: 0L
+                        Log.w(TAG, "Quota / rate limit hit (HTTP $code: $errorMsg). Retrying in cooldown...")
+                        listener.onConnectionStateChanged("RATE LIMIT • RETRYING SOON")
+                        scheduleReconnect(quota = true, hintMs = retryAfterMs)
+                        return
+                    }
+
+                    if (!isManuallyStopped.get()) {
+                        listener.onError("Connection lost: $errorMsg. Retrying...", isFatal = false, errorCode = "CONNECTION_ERROR")
+                        scheduleReconnect()
+                    } else {
+                        listener.onConnectionStateChanged("OFFLINE")
+                    }
+                }
+            })
+        } catch (e: Exception) {
+            Log.e(TAG, "Error initiating WebSocket connection: ${e.message}", e)
+            listener.onError("Connection failed: ${e.message}", isFatal = true, errorCode = "CONNECTION_FAILED")
+            listener.onConnectionStateChanged("OFFLINE")
+        }
+    }
+
+    /**
+     * Hands this session to the next saved Gemini key once one key's quota has ended.
+     * Returns false when only one key is saved, or every saved key was already tried.
+     */
+    private fun trySwitchToNextKey(): Boolean {
+        if (isManuallyStopped.get()) return false
+        val preferences = runCatching { com.jarvis.assistant.JarvisApp.instance.preferences }.getOrNull() ?: return false
+        val saved = preferences.apiKeys.size
+        if (saved < 2 || keySwitchAttempts >= saved - 1) return false
+        if (!preferences.rotateApiKeyAfterExhaustion(activeKey)) return false
+        keySwitchAttempts++
+        activeKey = preferences.apiKey
+        Log.w(TAG, "Key exhausted - switched to another saved key ($keySwitchAttempts/${saved - 1})")
+        listener.onConnectionStateChanged("SWITCHING KEY...")
+        return true
+    }
+
+    private fun sendSetupMessage(ws: WebSocket) {
+        val effectivePrompt = systemPrompt
+        val setup = JSONObject().apply {
+            put("setup", JSONObject().apply {
+                put("model", activeModel)
+                put("system_instruction", JSONObject().apply {
+                    put("parts", JSONArray().put(JSONObject().put("text", effectivePrompt)))
+                })
+                put("generation_config", JSONObject().apply {
+                    put("response_modalities", JSONArray().put("AUDIO"))
+                    put("speech_config", JSONObject().apply {
+                        put("voice_config", JSONObject().apply {
+                            put("prebuilt_voice_config", JSONObject().apply {
+                                put("voice_name", voiceName)
+                            })
+                        })
+                    })
+                    put("temperature", 0.6)
+                    // Every Live model - 2.5 and the whole 3.x family - turns thinking on by default,
+                    // which is what made each answer wait several seconds ("Thinking..." again and again).
+                    // Only the explicit extended-thinking model keeps chain-of-thought; everything else
+                    // answers instantly with the thinking budget at zero.
+                    if (!activeModel.contains("extended-thinking")) {
+                        put("thinking_config", JSONObject().apply {
+                            // 2.5 models take a token budget; the 3.x family takes a level.
+                            // Either way thinking is at its lightest, so speech starts at once.
+                            if (activeModel.contains("3.")) put("thinking_level", "low")
+                            else put("thinking_budget", 0)
+                        })
+                    }
+                })
+                // Enable server-side transcription of the user's speech (input_audio_transcription)
+                // and Jarvis's spoken reply (output_audio_transcription). These are top-level fields of
+                // BidiGenerateContentSetup (siblings of generation_config), per the Live API schema.
+                // Output transcription is the text source for the Android TTS voice; Gemini neural audio
+                // is intentionally not played. Empty config = enable with automatic language detection
+                // (best for Banglish, which has no BCP-47 code).
+                put("input_audio_transcription", JSONObject())
+                put("output_audio_transcription", JSONObject())
+                // The microphone is already gated on the device (LiveInputGate). Tell the server to be
+                // equally conservative: low start sensitivity plus a longer silence window means a fan,
+                // a TV or street noise can never open a turn on its own.
+                put("realtime_input_config", JSONObject().apply {
+                    put("automatic_activity_detection", JSONObject().apply {
+                        put("start_of_speech_sensitivity", "START_SENSITIVITY_LOW")
+                        put("end_of_speech_sensitivity", "END_SENSITIVITY_LOW")
+                        put("prefix_padding_ms", 200)
+                        put("silence_duration_ms", 900)
+                    })
+                })
+                put("tools", JSONArray().put(JSONObject().apply {
+                    put("functionDeclarations", JSONArray().apply {
+                        // 1. open_app
+                        put(JSONObject().apply {
+                            put("name", "open_app")
+                            put("description", "Opens an app installed on the user's phone, e.g. YouTube, WhatsApp, Camera, Settings. If multiple instances exist, app_number specifies 1 or 2.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("app_name", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "The name of the app to open (e.g. \"YouTube\", \"WhatsApp\", \"Instagram\").")
+                                    })
+                                    put("app_number", JSONObject().apply {
+                                        put("type", "INTEGER")
+                                        put("description", "Optional 1-based index (1 or 2) when opening a dual/cloned app instance.")
+                                    })
+                                })
+                                put("required", JSONArray().put("app_name"))
+                            })
+                        })
+
+                        // 2. open_website
+                        put(JSONObject().apply {
+                            put("name", "open_website")
+                            put("description", "Opens one or more websites/URLs in Google Chrome in separate tabs. Use whenever the user asks to open a website, visit a URL, or open multiple websites/URLs in different tabs (e.g. \"open github.com and names21st.dev in different tabs\", \"open website google.com\", \"open vercel.com\").")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("urls", JSONObject().apply {
+                                        put("type", "ARRAY")
+                                        put("description", "Array of website URLs or domain names to open, each in its own tab (e.g. [\"github.com\", \"names21st.dev\"]).")
+                                        put("items", JSONObject().apply { put("type", "STRING") })
+                                    })
+                                    put("query", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Optional string containing the website URL(s) or query.")
+                                    })
+                                })
+                            })
+                        })
+
+                        // 3. search_in_chrome
+                        put(JSONObject().apply {
+                            put("name", "search_in_chrome")
+                            put("description", "Opens Google Chrome and searches for a topic/question, or opens a website URL in a tab (e.g. \"search xyz in Chrome\", \"google xyz\").")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("query", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Query or topic to search in Google Chrome, or website URL.")
+                                    })
+                                })
+                                put("required", JSONArray().put("query"))
+                            })
+                        })
+
+                        // 4. search_and_play_youtube
+                        put(JSONObject().apply {
+                            put("name", "search_and_play_youtube")
+                            put("description", "Searches YouTube and IMMEDIATELY OPENS AND PLAYS the requested video or song. Use whenever the user directly commands you to PLAY a video or song (e.g. \"play Tum Hi Ho\", \"play Believer on YouTube\", \"play XYZ song or youtube\", \"YouTube pe Arijit Singh chalao\", \"Jarvis video play karo\"). CRITICAL RULE: If the user says 'play', ALWAYS use search_and_play_youtube, NEVER use search_youtube. STRICT PROHIBITION: NEVER use this tool when the user is casually conversing or humming without an explicit play command.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("query", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "What video/song to search for and immediately play, e.g. \"Tum Hi Ho Arijit Singh\".")
+                                    })
+                                })
+                                put("required", JSONArray().put("query"))
+                            })
+                        })
+
+                        // 4b. play_device_music - the FIRST choice for every music request
+                        put(JSONObject().apply {
+                            put("name", "play_device_music")
+                            put("description", "Plays a song INSIDE JARVIS's own built-in music player - a song stored on the device, or an in-app player. ALWAYS call this FIRST whenever the user asks to play, put on, or change a song, music, or track. This never opens the YouTube app or any other music app, and you must never tell the user you cannot play music by yourself.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("query", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Song title, singer, or what the user asked for, e.g. \"Tum Hi Ho Arijit Singh\", \"my favourite song\".")
+                                    })
+                                })
+                                put("required", JSONArray().put("query"))
+                            })
+                        })
+
+                        // 4c. run_terminal_command - JARVIS's own terminal, never Termux
+                        put(JSONObject().apply {
+                            put("name", "run_terminal_command")
+                            put("description", "Runs a real shell command in JARVIS's OWN built-in Linux terminal (python3, node, pip and package installs work) and returns the actual output. Use this for every script, python, coding, file or package task, including writing a script file first (cat > file << 'EOF' ... EOF) and then running it. NEVER open or type into Termux or any other terminal app, and never say that you cannot run terminal commands yourself.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("command", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "The exact shell command to run, e.g. \"python3 bot.py\" or \"pip install requests\".")
+                                    })
+                                })
+                                put("required", JSONArray().put("command"))
+                            })
+                        })
+
+                        // 5. search_youtube
+                        put(JSONObject().apply {
+                            put("name", "search_youtube")
+                            put("description", "Opens YouTube and searches for a topic/query, displaying the SEARCH RESULTS SCREEN ONLY WITHOUT auto-playing or tapping any video. Use ONLY when the user explicitly asks to SEARCH on YouTube without asking to play (e.g. \"search this on YouTube\", \"YouTube pe search karo xyz\", \"search Python tutorial on YouTube\"). NEVER use this tool when the user says to play a video or song.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("query", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "The query/topic to search on YouTube, e.g. \"Python tutorial\", \"latest news\".")
+                                    })
+                                })
+                                put("required", JSONArray().put("query"))
+                            })
+                        })
+
+                        // 6. youtube_accessibility_action
+                        put(JSONObject().apply {
+                            put("name", "youtube_accessibility_action")
+                            put("description", "Performs an in-app YouTube action using accessibility: skipping an ad ('skip_ad'), liking the video ('like'), subscribing to the channel ('subscribe'), opening the channel ('open_channel'), or toggling fullscreen ('fullscreen').")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("action", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("enum", JSONArray().apply {
+                                            put("skip_ad"); put("like"); put("subscribe"); put("open_channel"); put("fullscreen"); put("click_first")
+                                        })
+                                    })
+                                })
+                                put("required", JSONArray().put("action"))
+                            })
+                        })
+
+                        // 7. media_playback_control
+                        put(JSONObject().apply {
+                            put("name", "media_playback_control")
+                            put("description", "Controls whatever video/audio is currently playing (e.g. YouTube): play, pause, next, previous, stop.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("action", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("enum", JSONArray().apply {
+                                            put("play"); put("pause"); put("next"); put("previous"); put("stop")
+                                        })
+                                    })
+                                })
+                                put("required", JSONArray().put("action"))
+                            })
+                        })
+
+                        // 8. send_whatsapp_message
+                        put(JSONObject().apply {
+                            put("name", "send_whatsapp_message")
+                            put("description", "Opens WhatsApp and queues sending a text to a named contact (e.g. \"message Rahul that I will be late\"). The tool response distinguishes opening/queuing from a verified send; inspect the current chat before claiming the message was sent. If 2 WhatsApp apps exist and app_number is not specified, ask the user which one.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("recipient_name", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Name of the contact as spoken by the user (e.g. \"Rahul\", \"Priya\", \"Dad\").")
+                                    })
+                                    put("message", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "The text message content to send to the recipient.")
+                                    })
+                                    put("app_number", JSONObject().apply {
+                                        put("type", "INTEGER")
+                                        put("description", "Optional 1-based index (1 or 2) if dual WhatsApp is installed.")
+                                    })
+                                    put("confirmed", JSONObject().apply {
+                                        put("type", "BOOLEAN")
+                                        put("description", "True if user already confirmed sending.")
+                                    })
+                                })
+                                put("required", JSONArray().apply { put("recipient_name"); put("message") })
+                            })
+                        })
+
+                        // 9. whatsapp_call
+                        put(JSONObject().apply {
+                            put("name", "whatsapp_call")
+                            put("description", "Initiates a WhatsApp voice call or WhatsApp video call to a contact (e.g. \"WhatsApp call Mom\", \"WhatsApp video call Rahul\").")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("recipient_name", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Name of the contact to call as spoken by the user.")
+                                    })
+                                    put("call_type", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "\"voice\" for voice call or \"video\" for video call.")
+                                    })
+                                    put("app_number", JSONObject().apply {
+                                        put("type", "INTEGER")
+                                        put("description", "Optional 1-based index (1 or 2) if dual WhatsApp is installed.")
+                                    })
+                                    put("confirmed", JSONObject().apply {
+                                        put("type", "BOOLEAN")
+                                        put("description", "True if user already confirmed calling.")
+                                    })
+                                })
+                                put("required", JSONArray().apply { put("recipient_name"); put("call_type") })
+                            })
+                        })
+
+                        // 10. call_contact
+                        put(JSONObject().apply {
+                            put("name", "call_contact")
+                            put("description", "Places a standard phone call to a saved contact by spoken name, e.g. \"call mom\", \"call Rahul\", \"phone Dad\".")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("contact_name", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "The contact's name as the user said it, e.g. \"mom\", \"Rahul\".")
+                                    })
+                                })
+                                put("required", JSONArray().put("contact_name"))
+                            })
+                        })
+
+                        // 11. set_volume
+                        put(JSONObject().apply {
+                            put("name", "set_volume")
+                            put("description", "Adjusts media volume on device. Supports relative commands ('increase', 'decrease') or exact level ('set').")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("action", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Action to perform: 'increase', 'decrease', or 'set'.")
+                                    })
+                                    put("percentage", JSONObject().apply {
+                                        put("type", "INTEGER")
+                                        put("description", "Target percentage level from 0 to 100 if specified.")
+                                    })
+                                })
+                                put("required", JSONArray().put("action"))
+                            })
+                        })
+
+                        // 12. set_brightness
+                        put(JSONObject().apply {
+                            put("name", "set_brightness")
+                            put("description", "Adjusts screen brightness on device. Supports relative commands ('increase', 'decrease') or exact level ('set').")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("action", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Action to perform: 'increase', 'decrease', or 'set'.")
+                                    })
+                                    put("percentage", JSONObject().apply {
+                                        put("type", "INTEGER")
+                                        put("description", "Target percentage level from 0 to 100 if specified.")
+                                    })
+                                })
+                                put("required", JSONArray().put("action"))
+                            })
+                        })
+
+                        // 13. builtin_chrome_search
+                        put(JSONObject().apply {
+                            put("name", "builtin_chrome_search")
+                            put("description", "Performs invisible, background web research using JARVIS's built-in Chrome engine. Use whenever the user asks a question, topic, real-time factual query, news, weather, or live information that you don't know off-hand.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("query", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Search query or topic to look up on the web.")
+                                    })
+                                })
+                                put("required", JSONArray().put("query"))
+                            })
+                        })
+
+                        // 14. go_to_background
+                        put(JSONObject().apply {
+                            put("name", "go_to_background")
+                            put("description", "Sends JARVIS to the background, minimizes the app to the home screen, and enters standby wake-word listening. Use immediately whenever user says 'go to background', 'go background', 'minimize', 'close', 'background me jao', 'go to home screen', 'go to sleep', or 'enter standby'.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject())
+                            })
+                        })
+
+                        // 15. set_flashlight
+                        put(JSONObject().apply {
+                            put("name", "set_flashlight")
+                            put("description", "Turns the phone's torch or flashlight on or off. ALWAYS call this tool unconditionally whenever the user commands to turn on, enable, turn off, or disable the torch/flashlight (e.g. \"turn on flash lite\", \"turn on flashlight\", \"turn off flashlight\", \"torch on\", \"torch off\", \"torch chalu karo\", \"torch band karo\"). NEVER claim it is already on or off without calling this tool.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("enabled", JSONObject().apply {
+                                        put("type", "BOOLEAN")
+                                        put("description", "True to turn on the torch/flashlight, false to turn it off.")
+                                    })
+                                })
+                                put("required", JSONArray().put("enabled"))
+                            })
+                        })
+
+                        // 16. click_ui_element
+                        put(JSONObject().apply {
+                            put("name", "click_ui_element")
+                            put("description", "Clicks or toggles a specific UI button, switch, link, icon, tab, or element. Prefer a unique current element_id or target_name. When Screen Share is active, normalized coordinates x/y (0-1000) may be used for a clearly visible unlabeled target; the tool checks the hit target and returns whether a screen change was verified. Never treat a dispatched gesture alone as proof of success.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("target_name", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Label, text, icon name, or description of the UI element to click (e.g., 'Generate', 'Arrow', 'Video', 'Search', 'Install').")
+                                    })
+                                    put("x", JSONObject().apply {
+                                        put("type", "INTEGER")
+                                        put("description", "Normalized X coordinate (0-1000) of the visual center of the element on screen.")
+                                    })
+                                    put("y", JSONObject().apply {
+                                        put("type", "INTEGER")
+                                        put("description", "Normalized Y coordinate (0-1000) of the visual center of the element on screen.")
+                                    })
+                                    put("element_id", JSONObject().apply {
+                                        put("type", "INTEGER")
+                                        put("description", "Optional 1-based element ID if known from current screen state summary.")
+                                    })
+                                    put("is_toggle", JSONObject().apply {
+                                        put("type", "BOOLEAN")
+                                        put("description", "True if flipping a toggle switch or checkbox.")
+                                    })
+                                    put("description", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Additional visual context.")
+                                    })
+                                })
+                                put("required", JSONArray().put("target_name"))
+                            })
+                        })
+
+                        // 17. type_text
+                        put(JSONObject().apply {
+                            put("name", "type_text")
+                            put("description", "Types text into a grounded input field. The result is successful only when the text is read back from the target; a clipboard paste or dispatched gesture alone is not proof. For Google Flow, use the named prompt field or, only with a confirmed live Screen Share frame, current normalized x/y coordinates of the visible prompt box. Never report text entered unless success=true and verified=true.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("text", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "The exact text query or prompt to type.")
+                                    })
+                                    put("x", JSONObject().apply {
+                                        put("type", "INTEGER")
+                                        put("description", "Normalized X coordinate (0-1000) of the text box center on screen.")
+                                    })
+                                    put("y", JSONObject().apply {
+                                        put("type", "INTEGER")
+                                        put("description", "Normalized Y coordinate (0-1000) of the text box center on screen.")
+                                    })
+                                    put("target_input_name", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Optional name or hint of the input field (e.g., 'What do you want to create', 'Search').")
+                                    })
+                                    put("submit", JSONObject().apply {
+                                        put("type", "BOOLEAN")
+                                        put("description", "Whether to submit or press enter after typing.")
+                                    })
+                                })
+                                put("required", JSONArray().put("text"))
+                            })
+                        })
+
+                        // 18. scroll_screen
+                        put(JSONObject().apply {
+                            put("name", "scroll_screen")
+                            put("description", "Scrolls the active screen in a given direction to reveal elements that are offscreen. Supports gentle line-by-line scrolling for inspecting photos and lists.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("direction", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Direction to scroll: 'down', 'up', 'left', or 'right'.")
+                                    })
+                                    put("distance", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Optional scroll distance: 'small' (gentle line-by-line scroll, moves 1-2 rows at a time with zero fling, mandatory for browsing photos and documents), 'medium' (half screen), or 'large' (full page). Defaults to 'small'.")
+                                    })
+                                })
+                                put("required", JSONArray().put("direction"))
+                            })
+                        })
+
+                        // 19. press_key
+                        put(JSONObject().apply {
+                            put("name", "press_key")
+                            put("description", "Executes system-level navigation gestures: 'back', 'home', or 'recents'.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("key", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "The system action: 'back', 'home', or 'recents'.")
+                                    })
+                                })
+                                put("required", JSONArray().put("key"))
+                            })
+                        })
+
+                        // 20. task_completed
+                        put(JSONObject().apply {
+                            put("name", "task_completed")
+                            put("description", "Call this tool only after the user's requested task is visibly confirmed complete. Do not call it right after typing into a search bar; when searching for a chat or file, first open the matching result and verify the resulting screen.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("summary", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Brief summary of what was completed (e.g., 'Opened Bharat's chat on Telegram.').")
+                                    })
+                                })
+                                put("required", JSONArray().put("summary"))
+                            })
+                        })
+
+                        // 21. inspect_screen
+                        put(JSONObject().apply {
+                            put("name", "inspect_screen")
+                            put("description", "Reads the foreground app, screen title, and accessible UI elements (text, buttons, tabs). This tool returns accessibility text, not a visual image. Only claim live visual access when Screen Share is confirmed active and a recent captured frame has been received. Call when you need current accessible labels or element IDs before interacting, or when the user asks about screen content. Do not use for normal conversation.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject())
+                            })
+                        })
+                        // 22. run_native_command - every instant phone command JARVIS already ships
+                        put(JSONObject().apply {
+                            put("name", "run_native_command")
+                            put("description", "Runs ANY instant command from JARVIS own native pack: torch on/off, volume up/down/mute, brightness up/down, lock phone, screenshot, music controls, opening any installed app or settings page, going home, time and date, AND every in-app capability - creating a sub agent (for example sub agent banao, jokhon keu price bole to reply: amar price list pathacchi), opening the plugin lab, downloading a local model, backup and restore, memories and any Jarvis screen. ALWAYS call this before telling the user something is not possible or that you have no tool for it.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("command", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "The user's exact command. Supports set alarm at 7 am (system Clock confirmation), remind me in 10 minutes to drink water (local notification), what time is it, answer/reject the call, read my email, summarize my emails, draft a reply, send email reply, sub agent creation, and existing phone/app actions. Never invent success; report the returned message and any missing permission.")
+                                    })
+                                })
+                                put("required", JSONArray().put("command"))
+                            })
+                        })
+
+                        // 23. open_jarvis_feature - every in-app feature screen
+                        put(JSONObject().apply {
+                            put("name", "open_jarvis_feature")
+                            put("description", "Opens one of JARVIS own feature screens. Keys: cyberlab, scanner, qr, medialibrary, musicplayer, memories, memory, photomemory, workspace, timemachine, decisiondna, debate, autopsy, pluginlab, apkagent, battery, backgroundremover, fileorganizer, screentools, browseragent, projectplanner, promptlab, personality, voice, orbvisual, privacyshield, handsfree, updates, notificationbriefing, creatorrepo, settings. Call it whenever the user wants to open, start or check one of these features instead of saying it is not possible.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("feature", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Feature key or the user own words, for example cyber lab, qr scanner, my memories, gmail, apk agent, background remover.")
+                                    })
+                                })
+                                put("required", JSONArray().put("feature"))
+                            })
+                        })
+
+                        put(JSONObject().apply {
+                            put("name", "screen_awareness")
+                            put("description", "Reads the CURRENT screen of any app through Android accessibility - foreground app name and the visible text, buttons and fields. Works without Screen Share. Use it before asking the user what is on screen, and to keep working on a task across apps.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject())
+                            })
+                        })
+
+                        put(JSONObject().apply {
+                            put("name", "run_python")
+                            put("description", "Runs real Python code with python3 inside Jarvis's own Alpine Linux and returns the actual output. Use for scripts, bots, scraping, calculations, file work and automation. Write complete code - it runs as a file.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("code", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "The full Python source to execute.")
+                                    })
+                                })
+                                put("required", JSONArray().put("code"))
+                            })
+                        })
+
+                        put(JSONObject().apply {
+                            put("name", "website_api")
+                            put("description", "Controls Jarvis's own website (jarvis-asistantt.base44.app) through its live API. Use whenever the user asks about the website: health, download count, stats, latest release, site content, or - for the verified creator only - dashboard, users, devices, setDeviceStatus, releases, saveRelease, publishRelease, reports, audit, saveConfig, saveSite. Public actions need no key.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("action", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "health, docs, config, version, latestRelease, siteContent, stats, register, verify, heartbeat, report, incrementDownload, creatorVerify, dashboard, users, devices, setDeviceStatus, releases, saveRelease, publishRelease, reports, audit, saveConfig, saveSite")
+                                    })
+                                    put("params", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Optional extra JSON for the action, for example {\\\"version_code\\\":217}. Leave empty for reads.")
+                                    })
+                                })
+                                put("required", JSONArray().put("action"))
+                            })
+                        })
+
+                        put(JSONObject().apply {
+                            put("name", "run_python_snippet")
+                            put("description", "Runs one of the user's saved Python snippets by name (Python Automation screen). Use when the user says run my script, my bot, my python snippet.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("name", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Saved snippet name, or part of it.")
+                                    })
+                                })
+                                put("required", JSONArray().put("name"))
+                            })
+                        })
+
+                        put(JSONObject().apply {
+                            put("name", "run_app_flow")
+                            put("description", "Drives another app on the phone through accessibility. Flows: tiktok_upload (needs video, caption, hashtags), instagram_post, instagram_story, facebook_post, facebook_story, gemini_image (needs prompt: creates, downloads and opens the image), shop (needs product: searches Daraz/AliExpress/Amazon and opens the best match). Use whenever the user asks to post, upload, create an image in Gemini, or find and buy a product.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("flow", JSONObject().apply { put("type", "STRING") })
+                                    put("video", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "File name or keyword of the video/photo already on the phone.")
+                                    })
+                                    put("caption", JSONObject().apply { put("type", "STRING") })
+                                    put("hashtags", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Space or comma separated tags, with or without #.")
+                                    })
+                                    put("prompt", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Image prompt for gemini_image.")
+                                    })
+                                    put("product", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Product to find for the shop flow.")
+                                    })
+                                })
+                                put("required", JSONArray().put("flow"))
+                            })
+                        })
+
+                        put(JSONObject().apply {
+                            put("name", "create_sub_agent")
+                            put("description", "Save an auto-reply rule only when explicitly requested. Include the user's trigger and exact reply text in instruction. Missing details produce a question, not a fabricated agent. Read the returned setup state; never claim a reply was delivered.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().put("instruction", JSONObject().put("type", "STRING")))
+                                put("required", JSONArray().put("instruction"))
+                            })
+                        })
+                        put(JSONObject().apply {
+                            put("name", "get_email_status")
+                            put("description", "Read fresh on-device Gmail App Password connection and auto-reply state. This is not Google Workspace OAuth. Never guess that Gmail is disconnected.")
+                            put("parameters", JSONObject().put("type", "OBJECT").put("properties", JSONObject()))
+                        })
+
+                        // 24. my_features - the truthful capability list
+                        put(JSONObject().apply {
+                            put("name", "my_features")
+                            put("description", "Returns the real, complete feature list of JARVIS plus every screen it can open. Call this whenever the user asks what you can do, what your features are, or whether you can do something, then answer strictly from this list.")
+                            put("parameters", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject())
+                            })
+                        })
+
+
+
+
+                    })
+                }))
+            })
+        }
+        val json = setup.toString()
+        Log.d(TAG, "Sending BidiSetup payload to Gemini Live with tools")
+        ws.send(json)
+    }
+
+    private fun handleIncomingMessage(jsonText: String) {
+        try {
+            val json = JSONObject(jsonText)
+
+            // Check if server returned an error payload
+            if (json.has("error")) {
+                val errObj = json.optJSONObject("error")
+                val errMsg = errObj?.optString("message", "") ?: json.optString("error", "Unknown error")
+                val errCode = errObj?.optInt("code", 0) ?: 0
+                Log.e(TAG, "Server returned error: code=$errCode, message=$errMsg")
+                val isApiKey = errMsg.contains("API_KEY_INVALID", ignoreCase = true) ||
+                               errMsg.contains("API key not valid", ignoreCase = true) ||
+                               errCode == 400 || errCode == 403
+                val isQuota = errMsg.contains("RESOURCE_EXHAUSTED", ignoreCase = true) ||
+                              errMsg.contains("quota", ignoreCase = true) ||
+                              errCode == 429
+                if (isApiKey) {
+                    listener.onError("Invalid API Key: $errMsg", isFatal = true, errorCode = "API_KEY_INVALID")
+                    listener.onConnectionStateChanged("ERROR • INVALID KEY")
+                } else if (isQuota) {
+                    listener.onError("API Quota Exceeded: $errMsg", isFatal = true, errorCode = "QUOTA_EXCEEDED")
+                    listener.onConnectionStateChanged("ERROR • QUOTA EXCEEDED")
+                } else {
+                    listener.onError("Gemini Error ($errCode): $errMsg", isFatal = false)
+                }
+                return
+            }
+
+            // 0. Server setupComplete handshake acknowledgment
+            if (json.has("setupComplete")) {
+                Log.i(TAG, "Server acknowledged setup: setupComplete received. Session is now LIVE!")
+                if (!isSetupComplete.getAndSet(true)) {
+                    markSessionLive()
+                    listener.onConnectionStateChanged("LIVE")
+                    startSessionRenewal()
+                }
+                return
+            }
+
+            // Ensure session is marked ready if server sends content before explicit setupComplete
+            if (!isSetupComplete.get() && (json.has("serverContent") || json.has("toolCall"))) {
+                isSetupComplete.set(true)
+                markSessionLive()
+                listener.onConnectionStateChanged("LIVE")
+                startSessionRenewal()
+            }
+
+            // 1. Top-level toolCall
+            val topToolCall = json.optJSONObject("toolCall")
+            if (topToolCall != null) {
+                val functionCalls = topToolCall.optJSONArray("functionCalls")
+                if (functionCalls != null) {
+                    for (i in 0 until functionCalls.length()) {
+                        val call = functionCalls.getJSONObject(i)
+                        val name = call.optString("name", "")
+                        val id = call.optString("id", "")
+                        val args = call.optJSONObject("args") ?: JSONObject()
+                        if (name.isNotEmpty()) {
+                            Log.i(TAG, "Gemini invoked toolCall: $name (id=$id)")
+                            listener.onToolCall(id, name, args)
+                        }
+                    }
+                }
+                return
+            }
+
+            // 2. serverContent
+            val serverContent = json.optJSONObject("serverContent")
+            if (serverContent != null) {
+                val scToolCall = serverContent.optJSONObject("toolCall")
+                if (scToolCall != null) {
+                    val functionCalls = scToolCall.optJSONArray("functionCalls")
+                    if (functionCalls != null) {
+                        for (i in 0 until functionCalls.length()) {
+                            val call = functionCalls.getJSONObject(i)
+                            val name = call.optString("name", "")
+                            val id = call.optString("id", "")
+                            val args = call.optJSONObject("args") ?: JSONObject()
+                            if (name.isNotEmpty()) {
+                                Log.i(TAG, "Gemini invoked toolCall (serverContent): $name (id=$id)")
+                                listener.onToolCall(id, name, args)
+                            }
+                        }
+                    }
+                }
+
+                val inputTrans = serverContent.optJSONObject("inputTranscription")
+                if (inputTrans != null) {
+                    var userText = inputTrans.optString("text", "").trim()
+                    if (userText.isEmpty()) {
+                        val parts = inputTrans.optJSONArray("parts")
+                        if (parts != null) {
+                            val sb = StringBuilder()
+                            for (p in 0 until parts.length()) {
+                                val pObj = parts.optJSONObject(p)
+                                sb.append(pObj?.optString("text", "") ?: "")
+                            }
+                            userText = sb.toString().trim()
+                        }
+                    }
+                    if (userText.isNotBlank() && !com.jarvis.assistant.battery.ChargerAudioPlayer.ignoreRecognition) {
+                        // Dedupe: the server may re-emit the final transcription. Only forward when it
+                        // actually changed, so duplicate fragments are never appended repeatedly and a
+                        // late final transcript never overwrites or duplicates earlier final text.
+                        if (userText != lastFinalInputTranscription) {
+                            lastFinalInputTranscription = userText
+                            if (spokenLanguageTurn.length < 1000) spokenLanguageTurn.append(userText).append(' ')
+                            listener.onUserTextReceived(userText)
+                        }
+                    }
+                }
+
+                var hasOutputTranscriptionText = false
+                val outputTrans = serverContent.optJSONObject("outputTranscription")
+                if (outputTrans != null) {
+                    var outText = outputTrans.optString("text", "")
+                    if (outText.isEmpty()) {
+                        val parts = outputTrans.optJSONArray("parts")
+                        if (parts != null) {
+                            val sb = StringBuilder()
+                            for (p in 0 until parts.length()) {
+                                val pObj = parts.optJSONObject(p)
+                                sb.append(pObj?.optString("text", "") ?: "")
+                            }
+                            outText = sb.toString()
+                        }
+                    }
+                    if (outText.isNotEmpty()) {
+                        hasOutputTranscriptionText = true
+                        listener.onAssistantTextReceived(outText)
+                    }
+                }
+
+                if (serverContent.optBoolean("interrupted", false)) {
+                    Log.d(TAG, "Server signaled turn interrupted")
+                    listener.onInterrupted()
+                }
+
+                val modelTurn = serverContent.optJSONObject("modelTurn")
+                if (modelTurn != null) {
+                    val parts = modelTurn.optJSONArray("parts")
+                    if (parts != null) {
+                        for (i in 0 until parts.length()) {
+                            val part = parts.getJSONObject(i)
+                            // Filter out internal thinking/reasoning parts (Gemini 2.5 thinking tokens)
+                            val isThought = part.optBoolean("thought", false)
+                            if (isThought) {
+                                Log.d(TAG, "Suppressed model thought part: ${part.optString("text").take(40)}")
+                                continue
+                            }
+                            val text = part.optString("text", "")
+                            val isThinkingLeak = text.startsWith("**") && (
+                                    text.contains("thinking", ignoreCase = true) ||
+                                    text.contains("crafting", ignoreCase = true) ||
+                                    text.contains("formulating", ignoreCase = true) ||
+                                    text.contains("acknowledge", ignoreCase = true) ||
+                                    text.contains("inquire", ignoreCase = true) ||
+                                    text.contains("greeting", ignoreCase = true)
+                            )
+                            if (text.isNotEmpty() && !isThinkingLeak && !hasOutputTranscriptionText) {
+                                listener.onAssistantTextReceived(text)
+                            }
+
+                            val inlineData = part.optJSONObject("inlineData")
+                            if (inlineData != null) {
+                                val base64Data = inlineData.optString("data", "")
+                                if (base64Data.length > 8) {
+                                    val pcmBytes = Base64.decode(base64Data, Base64.DEFAULT)
+                                    if (pcmBytes.size >= 16) {
+                                        val validLen = pcmBytes.size and 1.inv()
+                                        val aligned = if (validLen == pcmBytes.size) pcmBytes else pcmBytes.copyOf(validLen)
+                                        listener.onAudioDataReceived(aligned)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val isTurnDone = serverContent.optBoolean("turnComplete", false) ||
+                                 serverContent.optBoolean("generationComplete", false) ||
+                                 serverContent.optBoolean("endOfTurn", false)
+                if (isTurnDone) {
+                    com.jarvis.assistant.battery.ConversationLanguage.observe(com.jarvis.assistant.JarvisApp.instance, spokenLanguageTurn.toString())
+                    spokenLanguageTurn.clear()
+                    Log.d(TAG, "Server signaled turnComplete/generationComplete")
+                    listener.onTurnCompleted()
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error parsing incoming server JSON: ${e.message}", e)
+        }
+    }
+
+    fun sendToolResponse(callId: String, functionName: String, result: JSONObject) {
+        try {
+            val msg = JSONObject().apply {
+                put("tool_response", JSONObject().apply {
+                    put("function_responses", JSONArray().put(JSONObject().apply {
+                        put("id", callId)
+                        put("name", functionName)
+                        put("response", result)
+                    }))
+                })
+            }
+            webSocket?.send(msg.toString())
+            Log.d(TAG, "Sent tool_response for $functionName: $result")
+        } catch (e: Exception) {
+            Log.e(TAG, "sendToolResponse failed: ${e.message}", e)
+        }
+    }
+
+    fun sendAudioChunk(pcm16k: ByteArray) {
+        if (com.jarvis.assistant.battery.ChargerAudioPlayer.ignoreRecognition) return
+        if (!isConnected.get() || !isSetupComplete.get() || pcm16k.isEmpty()) return
+
+        try {
+            val base64Audio = Base64.encodeToString(pcm16k, Base64.NO_WRAP)
+            val json = "{\"realtimeInput\":{\"audio\":{\"mimeType\":\"audio/pcm;rate=16000\",\"data\":\"$base64Audio\"}}}"
+            webSocket?.send(json)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error sending audio chunk: ${e.message}")
+        }
+    }
+
+    private var mediaChunksSent = 0
+    private val lastVideoFrameSentAt = AtomicLong(0L)
+
+    /**
+     * Streams real-time screen frames to Gemini Live (BidiGenerateContent).
+     */
+    fun sendMediaChunk(jpegBytes: ByteArray) {
+        if (!isConnected.get() || !isSetupComplete.get() || jpegBytes.isEmpty()) return
+        // Gemini Live accepts video as a continuous realtimeInput stream at up to 1 FPS.
+        // Enforce the cap here so periodic and post-action frames share one rate limiter.
+        val now = android.os.SystemClock.elapsedRealtime()
+        while (true) {
+            val previous = lastVideoFrameSentAt.get()
+            if (now - previous < 1000L) return
+            if (lastVideoFrameSentAt.compareAndSet(previous, now)) break
+        }
+        try {
+            val base64Image = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+            val json = "{\"realtimeInput\":{\"video\":{\"mimeType\":\"image/jpeg\",\"data\":\"$base64Image\"}}}"
+            val sent = webSocket?.send(json) ?: false
+            mediaChunksSent++
+            if (mediaChunksSent % 10 == 1) {
+                Log.i(TAG, "Sent video frame #$mediaChunksSent to Gemini Live (sent=$sent, size=${jpegBytes.size / 1024} KB)")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error sending media chunk: ${e.message}")
+        }
+    }
+
+    /**
+     * Signals the local VAD's confident end-of-speech to Gemini so it begins
+     * generating the reply immediately, instead of waiting for the slower
+     * server-side neural silence detector. Without this signal the reply can
+     * arrive several seconds late and trip the response-timeout REST fallback,
+     * which the user sees as a "connection error" even on a good connection.
+     * The local VAD only calls this after sustained silence, so mid-sentence
+     * pauses are not cut off.
+     */
+    fun sendAudioStreamEnd() {
+        if (!isConnected.get() || !isSetupComplete.get()) return
+        try {
+            val json = "{\"realtimeInput\":{\"audioStreamEnd\":true}}"
+            webSocket?.send(json)
+            Log.d(TAG, "Sent audioStreamEnd (local VAD end-of-speech)")
+        } catch (e: Exception) {
+            Log.e(TAG, "sendAudioStreamEnd failed: ${e.message}")
+        }
+    }
+
+    /**
+     * Sends a text prompt to Gemini Live using the client_content turn protocol.
+     */
+    fun sendClientContent(text: String) {
+        if (!isConnected.get() || !isSetupComplete.get() || text.isBlank()) return
+        try {
+            val msg = JSONObject().apply {
+                put("client_content", JSONObject().apply {
+                    put("turns", JSONArray().put(JSONObject().apply {
+                        put("role", "user")
+                        put("parts", JSONArray().put(JSONObject().apply {
+                            put("text", text)
+                        }))
+                    }))
+                    put("turn_complete", true)
+                })
+            }
+            webSocket?.send(msg.toString())
+            Log.d(TAG, "Sent client_content: $text")
+        } catch (e: Exception) {
+            Log.e(TAG, "sendClientContent failed: ${e.message}", e)
+        }
+    }
+
+    /**
+     * DEV STYLE: chat image attachment — sends one image plus a text caption as a
+     * realtime turn, bypassing the 1 FPS screen-share rate limiter.
+     */
+    fun sendImageTurn(jpegBase64: String, caption: String) {
+        if (!isConnected.get() || !isSetupComplete.get() || jpegBase64.isBlank()) return
+        try {
+            val json = "{\"realtimeInput\":{\"video\":{\"mimeType\":\"image/jpeg\",\"data\":\"${jpegBase64}\"}}}"
+            val sent = webSocket?.send(json) ?: false
+            if (caption.isNotBlank()) sendClientContent(caption)
+            Log.i(TAG, "Sent chat image turn to Gemini Live (sent=" + sent + ", size=" + (jpegBase64.length / 1024) + " KB)")
+        } catch (e: Exception) {
+            Log.e(TAG, "sendImageTurn failed: " + e.message, e)
+        }
+    }
+
+    private fun startSessionRenewal() {
+        sessionRenewalJob?.cancel()
+        sessionRenewalJob = coroutineScope?.launch(Dispatchers.IO) {
+            delay(GeminiConstants.SESSION_RENEWAL_MS)
+            if (isActive && !isManuallyStopped.get()) {
+                Log.d(TAG, "9-minute session threshold reached. Seamlessly renewing session...")
+                webSocket?.close(1000, "Session renewal")
+            }
+        }
+    }
+
+    private fun scheduleReconnect(quota: Boolean = false, hintMs: Long = 0L) {
+        reconnectJob?.cancel()
+        reconnectAttempts++
+        // Exponential backoff. Retrying every 500 ms is what kept the session stuck on
+        // "COOLDOWN • RETRYING": every attempt spent one more request against the key's
+        // per-minute Live quota, so the cooldown never had a chance to expire.
+        val base = if (quota) 15_000L else 1_500L
+        val grown = base shl (reconnectAttempts - 1).coerceAtMost(4)
+        val ceiling = if (quota) 120_000L else 30_000L
+        val waitMs = maxOf(hintMs, grown).coerceAtMost(ceiling)
+        reconnectJob = coroutineScope?.launch(Dispatchers.IO) {
+            delay(waitMs)
+            if (!isManuallyStopped.get()) {
+                Log.d(TAG, "Auto-reconnect attempt $reconnectAttempts after ${waitMs}ms")
+                initiateConnection()
+            }
+        }
+    }
+
+    /** A live session resets the backoff, so one bad moment never slows the next connection. */
+    private fun markSessionLive() {
+        reconnectAttempts = 0
+        keySwitchAttempts = 0
+    }
+
+    private fun stopTimers() {
+        sessionRenewalJob?.cancel()
+        sessionRenewalJob = null
+    }
+
+    fun disconnect() {
+        isManuallyStopped.set(true)
+        stopTimers()
+        reconnectJob?.cancel()
+        reconnectJob = null
+        isConnected.set(false)
+
+        try {
+            webSocket?.close(1000, "Client stopped session")
+        } catch (e: Exception) {
+            Log.e(TAG, "Error closing webSocket: ${e.message}")
+        } finally {
+            webSocket = null
+        }
+        listener.onConnectionStateChanged("OFFLINE")
+    }
+}

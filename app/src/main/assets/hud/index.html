@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" name="viewport"/>
+<title>JARVIS — Holographic HUD</title>
+<style>
+:root{
+  --hud-cyan:#AAAAAA; --hud-cyan-bright:#D0D0D0; --hud-cyan-dim:rgba(0,240,255,.22); --hud-cyan-border:rgba(0,240,255,.4); --hud-cyan-faint:rgba(0,240,255,.08);
+  --hud-blue:#595959; --hud-blue-electric:#656565; --hud-blue-deep:#1E1E1E;
+  --hud-bg:#111111; --hud-bg-elev:#111111; --hud-warning:#707070;
+  --font-mono:"Orbitron","Rajdhani",ui-monospace,"Roboto Mono",monospace;
+  --font-ui:system-ui,-apple-system,"Segoe UI",sans-serif;
+  --accent:var(--hud-cyan);
+  --ink:#E8E8E8; --ink-soft:rgba(232,249,255,.66); --ink-faint:rgba(232,249,255,.38);
+  --spin-outer:24s; --spin-seg:15s; --spin-mech:32s; --spin-tick:72s; --spin-inner:18s; --spin-scan:7s;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{width:100%;height:100%;margin:0;padding:0;overflow:hidden;user-select:none;-webkit-user-select:none;background:var(--hud-bg);color:var(--ink);font-family:var(--font-ui)}
+.gpu{transform:translateZ(0);will-change:transform}
+#hud{position:relative;width:100%;height:100%;display:flex;flex-direction:column;justify-content:space-between;z-index:2;padding:calc(8px + env(safe-area-inset-top,0px)) 6px calc(8px + env(safe-area-inset-bottom,0px))}
+
+/* ===== STATUS BAR ===== */
+.status-bar{display:flex;align-items:center;justify-content:space-between;width:100%;padding:6px 10px;background:rgba(5,19,41,.6);border:1px solid var(--hud-cyan-border);border-radius:14px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 0 18px -6px rgba(0,240,255,.25),inset 0 1px 1px rgba(255,255,255,.06);flex-shrink:0}
+.sb-cell{display:flex;align-items:center;gap:6px;font-family:var(--font-mono);font-size:.54rem;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-soft)}
+.sb-gauge{width:42px;height:6px;border-radius:3px;background:var(--hud-cyan-faint);overflow:hidden;position:relative}
+.sb-gauge::after{content:"";position:absolute;inset:0;width:88%;background:linear-gradient(90deg,var(--hud-blue),var(--hud-cyan));box-shadow:0 0 8px var(--hud-cyan)}
+.sb-state{display:flex;align-items:center;gap:6px;padding:3px 9px;background:var(--hud-cyan-faint);border:1px solid var(--hud-cyan-border);border-radius:12px;color:var(--ink);font-weight:800}
+.sb-dot{width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 7px var(--accent);flex-shrink:0}
+.sb-radar{width:18px;height:18px;border-radius:50%;border:1px solid var(--hud-cyan-border);position:relative;overflow:hidden}
+.sb-radar::before{content:"";position:absolute;inset:0;background:conic-gradient(from 0deg,transparent 0deg,var(--hud-cyan) 40deg,transparent 80deg);animation:radar 3s linear infinite}
+.sb-radar::after{content:"";position:absolute;left:50%;top:50%;width:2px;height:2px;border-radius:50%;background:var(--hud-cyan);transform:translate(-50%,-50%);box-shadow:0 0 6px var(--hud-cyan)}
+@keyframes radar{to{transform:rotate(360deg)}}
+
+/* ===== FRAMING BRACKETS ===== */
+.bracket-row{display:flex;justify-content:space-between;align-items:center;width:100%;padding:0 4px;flex-shrink:0;pointer-events:none}
+.bracket{width:18px;height:54px;position:relative}
+.bracket svg{width:100%;height:100%;overflow:visible}
+.tech-line{width:100%;max-width:360px;height:1px;opacity:.6;flex-shrink:0;pointer-events:none;margin:2px 0}
+.tech-line svg{width:100%;height:10px;overflow:visible}
+
+/* ===== REACTOR STAGE ===== */
+.orb-stage{position:relative;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:auto;min-height:0}
+.reactor-housing{position:relative;width:min(86vw,38vh,320px);aspect-ratio:1;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.reactor-glow{position:absolute;inset:-8%;border-radius:50%;pointer-events:none;animation:ambient 8s ease-in-out infinite;background:radial-gradient(circle,rgba(0,240,255,.30) 0%,rgba(0,102,255,.18) 48%,rgba(0,0,0,0) 70%)}
+.reactor-svg{position:relative;width:100%;height:100%;overflow:visible;z-index:2}
+.orb-caption{margin-top:12px;font-family:var(--font-mono);font-size:.6rem;font-weight:700;letter-spacing:.2em;text-transform:uppercase;color:var(--ink-soft);text-shadow:0 0 10px rgba(0,240,255,.3);text-align:center;min-height:1em}
+
+/* ===== VOICE VISUALIZER ===== */
+.voice-panel{width:100%;max-width:340px;padding:6px 10px;background:rgba(5,19,41,.55);border:1px solid var(--hud-cyan-border);border-radius:12px;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);flex-shrink:0}
+.vp-bars{display:flex;align-items:flex-end;justify-content:space-between;gap:2px;height:26px}
+.vp-bar{flex:1;background:linear-gradient(to top,var(--hud-blue),var(--hud-cyan));border-radius:1px;height:20%;opacity:.7;transition:height .08s linear,opacity .2s}
+.vp-bin{display:flex;justify-content:space-between;margin-top:4px;font-family:var(--font-mono);font-size:.42rem;letter-spacing:.08em;color:var(--hud-cyan);opacity:.6}
+
+/* ===== CONTROL DOCK ===== */
+.control-dock{display:flex;align-items:center;justify-content:center;gap:6px;width:100%;padding:9px 10px;background:rgba(5,19,41,.6);border:1px solid var(--hud-cyan-border);border-radius:24px;backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);box-shadow:0 14px 44px -12px rgba(0,240,255,.28),inset 0 1px 1px rgba(255,255,255,.07);flex-shrink:0}
+.dock-btn{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 9px;border:none;background:transparent;color:var(--ink-soft);cursor:pointer;border-radius:12px;transition:background .2s,color .2s}
+.dock-btn:active{background:var(--hud-cyan-faint)}
+.dock-btn svg{width:19px;height:19px;fill:currentColor}
+.dock-label{font-family:var(--font-mono);font-size:.48rem;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
+.dock-btn.btn-active{color:var(--hud-cyan)}
+.center-mic-btn{width:50px;height:50px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff,var(--hud-cyan-bright) 38%,var(--hud-cyan) 70%,var(--hud-blue-deep));border:2px solid rgba(255,255,255,.35);display:flex;align-items:center;justify-content:center;color:#fff;cursor:pointer;flex-shrink:0;box-shadow:0 0 22px rgba(0,240,255,.55),inset 0 1px 1px rgba(255,255,255,.45)}
+.center-mic-btn:active{transform:scale(.92)}
+.center-mic-btn svg{width:22px;height:22px;fill:currentColor}
+#hud[data-state="listening"] .center-mic-btn{box-shadow:0 0 28px rgba(0,240,255,.8),0 6px 22px rgba(0,240,255,.45)}
+#hud[data-state="speaking"] .center-mic-btn{box-shadow:0 0 28px rgba(112,247,255,.85),0 6px 22px rgba(0,102,255,.5)}
+#hud[data-state="thinking"] .center-mic-btn{box-shadow:0 0 26px rgba(138,111,224,.7)}
+#hud[data-state="error"] .center-mic-btn{box-shadow:0 0 26px rgba(255,42,95,.7)}
+#hud[data-state="error"] .reactor-glow{background:radial-gradient(circle,rgba(255,42,95,.35) 0%,rgba(255,42,95,.15) 45%,rgba(0,0,0,0) 72%)}
+
+@keyframes rotate-cw{from{transform:rotate(0)}to{transform:rotate(360deg)}}
+@keyframes rotate-ccw{from{transform:rotate(360deg)}to{transform:rotate(0)}}
+@keyframes core-breathe{0%,100%{transform:scale(.97);opacity:.9;filter:drop-shadow(0 0 12px rgba(0,240,255,.45))}50%{transform:scale(1.05);opacity:1;filter:drop-shadow(0 0 28px rgba(0,240,255,.85)) drop-shadow(0 0 45px rgba(0,102,255,.5))}}
+@keyframes core-pulse-listening{0%,100%{transform:scale(.95);filter:drop-shadow(0 0 16px rgba(0,240,255,.6))}50%{transform:scale(1.12);filter:drop-shadow(0 0 35px rgba(0,240,255,.95)) drop-shadow(0 0 60px rgba(0,200,255,.7))}}
+@keyframes core-pulse-thinking{0%{transform:scale(.96) rotate(0);filter:drop-shadow(0 0 18px rgba(0,240,255,.7))}50%{transform:scale(1.08) rotate(180deg);filter:drop-shadow(0 0 38px rgba(112,247,255,.95))}100%{transform:scale(.96) rotate(360deg);filter:drop-shadow(0 0 18px rgba(0,240,255,.7))}}
+@keyframes core-pulse-speaking{0%,100%{transform:scale(.94);opacity:.85}25%{transform:scale(1.09);opacity:1;filter:drop-shadow(0 0 30px rgba(0,240,255,.9))}50%{transform:scale(1.02);opacity:.92}75%{transform:scale(1.14);opacity:1;filter:drop-shadow(0 0 42px rgba(0,240,255,1)) drop-shadow(0 0 65px rgba(0,102,255,.7))}}
+@keyframes error-flash{0%,100%{opacity:1;filter:drop-shadow(0 0 18px rgba(255,42,95,.9));transform:scale(1)}50%{opacity:.45;filter:drop-shadow(0 0 6px rgba(255,42,95,.4));transform:scale(.96)}}
+@keyframes ambient{0%,100%{opacity:.75;transform:scale(1)}50%{opacity:.95;transform:scale(1.06)}}
+.ring{transform-box:fill-box;transform-origin:center}
+.reactor-outer-ring{animation:rotate-cw var(--spin-outer) linear infinite}
+.reactor-segment-ring{animation:rotate-ccw var(--spin-seg) linear infinite}
+.reactor-mechanical-ring{animation:rotate-cw var(--spin-mech) linear infinite}
+.reactor-tick-ring{animation:rotate-cw var(--spin-tick) linear infinite}
+.reactor-inner-ring{animation:rotate-ccw var(--spin-inner) linear infinite}
+.reactor-scan-effect{animation:rotate-cw var(--spin-scan) linear infinite}
+.reactor-energy-core{animation:core-breathe 4s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+#hud[data-state="listening"] .reactor-energy-core{animation:core-pulse-listening 1.4s ease-in-out infinite}
+#hud[data-state="thinking"] .reactor-energy-core{animation:core-pulse-thinking 1.2s linear infinite}
+#hud[data-state="speaking"] .reactor-energy-core{animation:core-pulse-speaking .8s ease-in-out infinite}
+#hud[data-state="error"] .reactor-energy-core{animation:error-flash 1.2s ease-in-out infinite}
+#hud[data-state="thinking"] .reactor-outer-ring{animation-duration:6s}
+#hud[data-state="thinking"] .reactor-segment-ring{animation-duration:4.5s}
+#hud[data-state="thinking"] .reactor-mechanical-ring{animation-duration:8s}
+#hud[data-state="thinking"] .reactor-tick-ring{animation-duration:14s}
+#hud[data-state="thinking"] .reactor-inner-ring{animation-duration:5s}
+#hud[data-state="thinking"] .reactor-scan-effect{animation-duration:2.5s}
+#hud[data-state="listening"] .reactor-outer-ring{animation-duration:14s}
+#hud[data-state="listening"] .reactor-segment-ring{animation-duration:11s}
+#hud[data-state="listening"] .reactor-scan-effect{animation-duration:4s}
+#hud[data-state="speaking"] .reactor-outer-ring{animation-duration:12s}
+#hud[data-state="speaking"] .reactor-segment-ring{animation-duration:9s}
+html.embedded,body.embedded,body.embedded #hud{background:transparent;padding:0}
+body.embedded .status-bar,body.embedded .voice-panel,body.embedded .control-dock,body.embedded .bracket-row,body.embedded .tech-line,body.embedded .orb-caption{display:none}
+body.embedded .orb-stage{width:100%;height:100%;min-height:0}
+body.embedded .reactor-housing{width:min(100vw,100vh);height:min(100vw,100vh)}
+/* Home renders the complete HUD, not the orb-only embedded mode. */
+body.home #hud{padding:4px 0;gap:6px}
+body.home .bracket-row,body.home .tech-line,body.home .voice-panel,body.home .control-dock{display:none}
+body.home .status-bar{display:none}
+body.home .reactor-housing{width:min(62vw,30vh,260px);height:min(62vw,30vh,260px)}
+body.home .orb-caption{font-size:.5rem;margin-top:4px}
+@media(max-height:620px){body.home .reactor-housing{width:min(58vw,24vh);height:min(58vw,24vh)}}
+</style>
+</head>
+<body>
+<script>if(new URLSearchParams(location.search).get('home')==='1')document.body.classList.add('home');</script>
+<div id="hud" data-state="idle">
+  <div class="status-bar gpu">
+    <div class="sb-cell"><span>ARC</span><div class="sb-gauge"></div><span id="sb-pct">88%</span></div>
+    <div class="sb-state"><span class="sb-dot" id="status-dot"></span><span id="status-text">ONLINE</span></div>
+    <div class="sb-cell"><div class="sb-radar"></div><span id="live-clock">--:--</span></div>
+  </div>
+
+  <div class="bracket-row">
+    <div class="bracket"><svg viewBox="0 0 18 54"><path d="M1 1 L14 1 L14 6 L6 6 L6 48 L14 48 L14 53 L1 53 Z" fill="none" stroke="var(--hud-cyan)" stroke-width="1.2"/><path d="M9 12 L9 42" stroke="var(--hud-cyan)" stroke-width=".8" stroke-dasharray="2 3" opacity=".6"/><circle cx="9" cy="8" r="1.4" fill="var(--hud-cyan)"/><circle cx="9" cy="46" r="1.4" fill="var(--hud-cyan)"/></svg></div>
+    <div class="bracket"><svg viewBox="0 0 18 54"><path d="M17 1 L4 1 L4 6 L12 6 L12 48 L4 48 L4 53 L17 53 Z" fill="none" stroke="var(--hud-cyan)" stroke-width="1.2"/><path d="M9 12 L9 42" stroke="var(--hud-cyan)" stroke-width=".8" stroke-dasharray="2 3" opacity=".6"/><circle cx="9" cy="8" r="1.4" fill="var(--hud-cyan)"/><circle cx="9" cy="46" r="1.4" fill="var(--hud-cyan)"/></svg></div>
+  </div>
+  <div class="tech-line"><svg viewBox="0 0 360 10" fill="none"><path d="M 6 5 L 120 5 L 128 9 L 232 9 L 240 5 L 354 5" stroke="var(--hud-cyan)" stroke-width="1" stroke-dasharray="4 2 12 3"/><circle cx="122" cy="8" r="1.4" fill="var(--hud-cyan)"/><circle cx="238" cy="8" r="1.4" fill="var(--hud-cyan)"/></svg></div>
+
+  <main class="orb-stage">
+    <div class="reactor-housing gpu" id="reactor-assembly">
+      <div class="reactor-glow"></div>
+      <svg class="reactor-svg" viewBox="0 0 500 500" id="reactor-svg">
+        <defs>
+          <filter id="ringGlow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+          <filter id="coreGlow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="4" result="b1"/><feGaussianBlur stdDeviation="14" result="b2"/><feMerge><feMergeNode in="b2"/><feMergeNode in="b1"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+          <radialGradient id="coreSphere" cx="48%" cy="46%" r="52%"><stop offset="0%" stop-color="#fff" stop-opacity="1"/><stop offset="16%" stop-color="#E8E8E8" stop-opacity=".98"/><stop offset="34%" stop-color="#9C9C9C" stop-opacity=".92"/><stop offset="56%" stop-color="#AAAAAA" stop-opacity=".85"/><stop offset="78%" stop-color="#656565" stop-opacity=".65"/><stop offset="92%" stop-color="#262626" stop-opacity=".35"/><stop offset="100%" stop-color="#111111" stop-opacity=".05"/></radialGradient>
+          <radialGradient id="coreSphereError" cx="48%" cy="46%" r="52%"><stop offset="0%" stop-color="#fff"/><stop offset="20%" stop-color="#A7A7A7" stop-opacity=".95"/><stop offset="45%" stop-color="#707070" stop-opacity=".9"/><stop offset="75%" stop-color="#353535" stop-opacity=".75"/><stop offset="100%" stop-color="#111111" stop-opacity=".1"/></radialGradient>
+          <linearGradient id="glareGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#fff" stop-opacity=".8"/><stop offset="50%" stop-color="#DDDDDD" stop-opacity=".3"/><stop offset="100%" stop-color="#AAAAAA" stop-opacity="0"/></linearGradient>
+          <radialGradient id="scanGrad" cx="250" cy="250" r="185" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#AAAAAA" stop-opacity=".4"/><stop offset="60%" stop-color="#AAAAAA" stop-opacity=".15"/><stop offset="100%" stop-color="#AAAAAA" stop-opacity="0"/></radialGradient>
+          <linearGradient id="wingGradL" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#AAAAAA" stop-opacity=".4"/><stop offset="60%" stop-color="#595959" stop-opacity=".15"/><stop offset="100%" stop-color="#111111" stop-opacity=".05"/></linearGradient>
+          <linearGradient id="wingGradR" x1="1" y1="0" x2="0" y2="0"><stop offset="0%" stop-color="#AAAAAA" stop-opacity=".4"/><stop offset="60%" stop-color="#595959" stop-opacity=".15"/><stop offset="100%" stop-color="#111111" stop-opacity=".05"/></linearGradient>
+        </defs>
+        <g class="reactor-outer-ring ring" style="transform-origin:250px 250px">
+          <circle cx="250" cy="250" r="186" fill="none" stroke="var(--hud-cyan)" stroke-width="1.4" stroke-dasharray="95 18 45 12 180 25 70 15" opacity=".85" filter="url(#ringGlow)"/>
+          <circle cx="250" cy="250" r="186" fill="none" stroke="#fff" stroke-width="2.5" stroke-dasharray="32 420" stroke-dashoffset="12" opacity=".95"/>
+          <circle cx="250" cy="250" r="186" fill="none" stroke="#fff" stroke-width="2.2" stroke-dasharray="42 440" stroke-dashoffset="260" opacity=".95"/>
+          <circle cx="250" cy="250" r="198" fill="none" stroke="var(--hud-cyan)" stroke-width=".8" stroke-dasharray="4 8 18 12" opacity=".45"/>
+          <circle cx="250" cy="250" r="214" fill="none" stroke="var(--hud-cyan)" stroke-width=".6" stroke-dasharray="2 12" opacity=".3"/>
+          <circle cx="250" cy="64" r="3.2" fill="#fff" filter="url(#ringGlow)"/><circle cx="250" cy="64" r="1.5" fill="var(--hud-cyan)"/>
+          <circle cx="436" cy="250" r="2.8" fill="var(--hud-cyan)" filter="url(#ringGlow)"/>
+          <circle cx="250" cy="436" r="3.2" fill="#fff" filter="url(#ringGlow)"/>
+          <circle cx="64" cy="250" r="2.8" fill="var(--hud-cyan)" filter="url(#ringGlow)"/>
+        </g>
+        <g class="reactor-segment-ring ring" style="transform-origin:250px 250px">
+          <circle cx="250" cy="250" r="165" fill="none" stroke="var(--hud-cyan)" stroke-width="4" stroke-dasharray="22 10 35 14 15 10 40 18" opacity=".65" filter="url(#ringGlow)"/>
+          <circle cx="250" cy="250" r="165" fill="none" stroke="#fff" stroke-width="3.5" stroke-dasharray="12 120" stroke-dashoffset="45" opacity=".9"/>
+          <circle cx="250" cy="250" r="165" fill="none" stroke="#fff" stroke-width="3.5" stroke-dasharray="12 120" stroke-dashoffset="180" opacity=".9"/>
+          <circle cx="250" cy="250" r="156" fill="none" stroke="var(--hud-blue)" stroke-width="1.5" stroke-dasharray="4 6" opacity=".5"/>
+        </g>
+        <g class="reactor-mechanical-ring ring" style="transform-origin:250px 250px">
+          <circle cx="250" cy="250" r="142" fill="none" stroke="var(--hud-cyan)" stroke-width="5" stroke-dasharray="6 14 18 10 32 16 8 8 24 12" opacity=".85"/>
+          <circle cx="250" cy="250" r="148" fill="none" stroke="#fff" stroke-width="1.8" stroke-dasharray="4 8 12 8" opacity=".8"/>
+          <circle cx="250" cy="250" r="134" fill="none" stroke="var(--hud-blue-electric)" stroke-width="1.2" stroke-dasharray="3 6" opacity=".6"/>
+          <g id="mech-calipers"></g>
+        </g>
+        <g class="reactor-tick-ring ring" style="transform-origin:250px 250px"><g id="tick-ring"></g><g id="tick-cardinals"></g></g>
+        <g class="reactor-glass-wings">
+          <g filter="url(#ringGlow)">
+            <path d="M 197 202 C 192 216 189 233 189 250 C 189 267 192 284 197 298 L 204 304 C 200 286 197 268 197 250 C 197 232 200 214 204 196 Z" fill="url(#wingGradL)" stroke="var(--hud-cyan)" stroke-width="1.2"/>
+            <path d="M 197 202 L 175 190 L 179 204 L 195 214" fill="none" stroke="#fff" stroke-width="1.5" opacity=".9"/>
+            <path d="M 197 298 L 175 310 L 179 296 L 195 286" fill="none" stroke="#fff" stroke-width="1.5" opacity=".9"/>
+            <circle cx="175" cy="190" r="2" fill="#fff"/><circle cx="175" cy="310" r="2" fill="#fff"/>
+          </g>
+          <g filter="url(#ringGlow)">
+            <path d="M 303 202 C 308 216 311 233 311 250 C 311 267 308 284 303 298 L 296 304 C 300 286 303 268 303 250 C 303 232 300 214 296 196 Z" fill="url(#wingGradR)" stroke="var(--hud-cyan)" stroke-width="1.2"/>
+            <path d="M 303 202 L 325 190 L 321 204 L 305 214" fill="none" stroke="#fff" stroke-width="1.5" opacity=".9"/>
+            <path d="M 303 298 L 325 310 L 321 296 L 305 286" fill="none" stroke="#fff" stroke-width="1.5" opacity=".9"/>
+            <circle cx="325" cy="190" r="2" fill="#fff"/><circle cx="325" cy="310" r="2" fill="#fff"/>
+          </g>
+        </g>
+        <g class="reactor-inner-ring ring" style="transform-origin:250px 250px">
+          <circle cx="250" cy="250" r="88" fill="none" stroke="var(--hud-cyan)" stroke-width="3.2" stroke-dasharray="42 6 85 8 130 12" opacity=".9" filter="url(#ringGlow)"/>
+          <circle cx="250" cy="250" r="88" fill="none" stroke="#fff" stroke-width="2.5" stroke-dasharray="28 240" stroke-dashoffset="20" opacity=".95"/>
+          <circle cx="250" cy="250" r="88" fill="none" stroke="#fff" stroke-width="2.5" stroke-dasharray="28 240" stroke-dashoffset="140" opacity=".95"/>
+          <g id="inner-chevrons"></g>
+          <circle cx="250" cy="250" r="76" fill="none" stroke="var(--hud-blue)" stroke-width="1.2" stroke-dasharray="4 8" opacity=".6"/>
+          <circle cx="250" cy="250" r="68" fill="none" stroke="#fff" stroke-width=".6" stroke-dasharray="2 4" opacity=".5"/>
+        </g>
+        <g class="reactor-scan-effect" style="transform-origin:250px 250px">
+          <path d="M 250 250 L 380 120 A 185 185 0 0 1 435 250 Z" fill="url(#scanGrad)" opacity=".65"/>
+          <line x1="250" y1="250" x2="435" y2="250" stroke="#fff" stroke-width="1.6" opacity=".9"/>
+          <circle cx="435" cy="250" r="2.5" fill="#fff"/>
+        </g>
+        <g class="reactor-energy-core" id="energy-core" style="transform-origin:250px 250px">
+          <circle cx="250" cy="250" r="58" fill="none" stroke="#9C9C9C" stroke-width="1" opacity=".45"/>
+          <g id="azimuth-ticks"></g>
+          <circle id="core-sphere" cx="250" cy="250" r="52" fill="url(#coreSphere)" filter="url(#coreGlow)" opacity=".94"/>
+          <path d="M 220 220 C 230 208 270 208 280 220 C 265 214 235 214 220 220 Z" fill="url(#glareGrad)" opacity=".85"/>
+          <circle cx="250" cy="250" r="40" fill="none" stroke="#fff" stroke-width=".8" opacity=".25"/>
+          <circle cx="250" cy="250" r="20" fill="#fff" opacity=".5" filter="url(#coreGlow)"/>
+        </g>
+      </svg>
+    </div>
+    <div class="orb-caption" id="orb-caption">SYSTEM ONLINE &bull; TAP TO SPEAK</div>
+  </main>
+
+  <div class="voice-panel">
+    <div class="vp-bars" id="vp-bars"></div>
+    <div class="vp-bin"><span id="vp-bin-l">01001110</span><span>AUDIO·LINK</span><span id="vp-bin-r">11010110</span></div>
+  </div>
+
+  <div class="bracket-row" style="margin-top:2px">
+    <div class="bracket"><svg viewBox="0 0 18 54"><path d="M1 1 L14 1 L14 6 L6 6 L6 48 L14 48 L14 53 L1 53 Z" fill="none" stroke="var(--hud-cyan)" stroke-width="1.2" transform="rotate(180 9 27)"/></svg></div>
+    <div class="bracket"><svg viewBox="0 0 18 54"><path d="M17 1 L4 1 L4 6 L12 6 L12 48 L4 48 L4 53 L17 53 Z" fill="none" stroke="var(--hud-cyan)" stroke-width="1.2" transform="rotate(180 9 27)"/></svg></div>
+  </div>
+
+  <nav class="control-dock gpu" style="margin-top:4px">
+    <button class="dock-btn" id="btn-power"><svg viewBox="0 0 24 24"><path d="M13 3h-2v10h2V3zm4.83 2.17l-1.42 1.42A6.92 6.92 0 0 1 19 12a7 7 0 0 1-14 0c0-2.74 1.23-5.18 3.17-6.83L6.76 3.76A8.94 8.94 0 0 0 3 12a9 9 0 0 0 18 0c0-2.74-1.23-5.18-3.17-6.83z"/></svg><span class="dock-label" id="label-power">Sleep</span></button>
+    <button class="dock-btn" id="btn-history"><svg viewBox="0 0 24 24"><path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6a7 7 0 1 1 7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.95 8.95 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/></svg><span class="dock-label">History</span></button>
+    <button class="center-mic-btn" id="btn-mic"><svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg></button>
+    <button class="dock-btn" id="btn-vision"><svg viewBox="0 0 24 24"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg><span class="dock-label" id="label-vision">Vision</span></button>
+    <button class="dock-btn" id="btn-settings"><svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg><span class="dock-label">Config</span></button>
+  </nav>
+</div>
+<script>
+(function(){
+  'use strict';
+  if(new URLSearchParams(window.location.search).get('embedded')==='1'){document.documentElement.classList.add('embedded');document.body.classList.add('embedded');}
+  var hud=document.getElementById('hud');
+  var statusText=document.getElementById('status-text');
+  var statusDot=document.getElementById('status-dot');
+  var liveClock=document.getElementById('live-clock');
+  var orbCaption=document.getElementById('orb-caption');
+  var reactorAssembly=document.getElementById('reactor-assembly');
+  var coreSphere=document.getElementById('core-sphere');
+  var btnMic=document.getElementById('btn-mic');
+  var btnPower=document.getElementById('btn-power');
+  var labelPower=document.getElementById('label-power');
+  var btnVision=document.getElementById('btn-vision');
+  var labelVision=document.getElementById('label-vision');
+  var btnHistory=document.getElementById('btn-history');
+  var btnSettings=document.getElementById('btn-settings');
+  var svgNS='http://www.w3.org/2000/svg';
+  function el(tag,attrs){var e=document.createElementNS(svgNS,tag);for(var k in attrs)e.setAttribute(k,attrs[k]);return e;}
+  var root=document.documentElement;
+  (function(){var g=document.getElementById('mech-calipers');[0,60,120,180,240,300].forEach(function(deg){var grp=el('g',{transform:'rotate('+deg+' 250 250)'});grp.appendChild(el('line',{x1:250,y1:134,x2:250,y2:152,stroke:'#fff','stroke-width':1.5,opacity:.9}));grp.appendChild(el('polygon',{points:'248,136 252,136 250,140',fill:'var(--hud-cyan)'}));g.appendChild(grp);});})();
+  (function(){var g=document.getElementById('tick-ring');var card=document.getElementById('tick-cardinals');var count=120,baseR=118;for(var i=0;i<count;i++){var ang=(i*360/count),rad=ang*Math.PI/180;var c=(i%30===0),major=(i%10===0),semi=(i%5===0);var len=c?10:(major?7:(semi?4.5:2.5));g.appendChild(el('line',{x1:250+Math.cos(rad)*baseR,y1:250+Math.sin(rad)*baseR,x2:250+Math.cos(rad)*(baseR+len),y2:250+Math.sin(rad)*(baseR+len),stroke:c?'#fff':(major?'#fff':'var(--hud-cyan)'),'stroke-width':c?1.6:(major?1.2:(semi?.8:.5)),opacity:c?.95:(major?.8:(semi?.5:.28))}));}[0,90,180,270].forEach(function(deg){var grp=el('g',{transform:'rotate('+deg+' 250 250)'});grp.appendChild(el('polygon',{points:'250,114 252.5,116.5 250,119 247.5,116.5',fill:'#fff',opacity:.95}));card.appendChild(grp);});})();
+  (function(){var g=document.getElementById('inner-chevrons');[0,45,90,135,180,225,270,315].forEach(function(deg){var grp=el('g',{transform:'rotate('+deg+' 250 250)'});grp.appendChild(el('polygon',{points:'250,157 246.5,163 253.5,163',fill:(deg%90===0?'#fff':'var(--hud-cyan)'),opacity:.9}));g.appendChild(grp);});})();
+  (function(){var g=document.getElementById('azimuth-ticks');for(var i=0;i<36;i++){var deg=i*10,major=(deg%30===0);g.appendChild(el('line',{x1:250,y1:major?193:195,x2:250,y2:198,stroke:major?'#fff':'var(--hud-cyan)','stroke-width':major?1:.6,opacity:major?.8:.4,transform:'rotate('+deg+' 250 250)'}));}})();
+  // voice bars
+  (function(){var c=document.getElementById('vp-bars');for(var i=0;i<28;i++){var b=document.createElement('div');b.className='vp-bar';b.style.height=(15+Math.random()*25)+'%';c.appendChild(b);}})();
+  var vpBars=document.querySelectorAll('.vp-bar');
+  var vpBinL=document.getElementById('vp-bin-l'),vpBinR=document.getElementById('vp-bin-r');
+  var STATES={
+    idle:{dot:'var(--hud-cyan)',cap:'SYSTEM ONLINE &bull; TAP TO SPEAK',st:'ONLINE',coreFill:'url(#coreSphere)'},
+    listening:{dot:'var(--hud-cyan-bright)',cap:'TRANSCRIBING VOICE INPUT...',st:'LISTENING',coreFill:'url(#coreSphere)'},
+    thinking:{dot:'#A0A0A0',cap:'PROCESSING REQUEST...',st:'ANALYZING',coreFill:'url(#coreSphere)'},
+    speaking:{dot:'var(--hud-cyan-bright)',cap:'JARVIS TRANSMITTING AUDIO',st:'TRANSMITTING',coreFill:'url(#coreSphere)'},
+    error:{dot:'#707070',cap:'DIAGNOSTIC ALERT',st:'ALERT',coreFill:'url(#coreSphereError)'}
+  };
+  var currentState='idle',audioLevel=0;
+  function applyState(s,audio){var cfg=STATES[s]||STATES.idle;currentState=s;hud.dataset.state=s;statusText.textContent=cfg.st;orbCaption.innerHTML=cfg.cap;orbCaption.style.color=cfg.dot;statusDot.style.background=cfg.dot;statusDot.style.boxShadow='0 0 8px '+cfg.dot;if(coreSphere)coreSphere.setAttribute('fill',cfg.coreFill);if(typeof audio==='number')audioLevel=Math.min(audio,1);}
+  function renderClock(){if(!liveClock)return;var n=new Date(),h=n.getHours(),m=String(n.getMinutes()).padStart(2,'0');h=h%12;h=h?h:12;liveClock.textContent=h+':'+m;}
+  renderClock();setInterval(renderClock,1000);
+  function tickCore(){requestAnimationFrame(tickCore);var core=document.getElementById('energy-core');if(!core)return;if(currentState==='listening'||currentState==='speaking'){core.style.transform='scale('+(1+audioLevel*0.18)+')';}else if(core.style.transform){core.style.transform='';}}
+  requestAnimationFrame(tickCore);
+  function tickVoice(){requestAnimationFrame(tickVoice);var active=(currentState==='listening'||currentState==='speaking');vpBars.forEach(function(b,i){var v=active?(0.2+audioLevel*0.8*Math.abs(Math.sin(Date.now()/180+i))):(0.12+0.08*Math.sin(Date.now()/600+i));b.style.height=Math.max(8,v*100)+'%';b.style.opacity=active?.9:.5;});if(Date.now()%600<16){vpBinL.textContent=Math.floor(Math.random()*1e8).toString(2).padStart(8,'0');vpBinR.textContent=Math.floor(Math.random()*1e8).toString(2).padStart(8,'0');}}
+  requestAnimationFrame(tickVoice);
+  function bridge(name){try{return window.JarvisBridge&&window.JarvisBridge[name]&&window.JarvisBridge[name]();}catch(e){}}
+  function fire(name){bridge(name);}
+  reactorAssembly.addEventListener('click',function(){fire('onOrbClicked');});
+  btnMic.addEventListener('click',function(e){e.stopPropagation();fire('onMicClicked');});
+  btnPower.addEventListener('click',function(e){e.stopPropagation();fire('onPowerClicked');});
+  btnVision.addEventListener('click',function(e){e.stopPropagation();fire('onScreenShareClicked');});
+  btnHistory.addEventListener('click',function(e){e.stopPropagation();fire('onHistoryClicked');});
+  btnSettings.addEventListener('click',function(e){e.stopPropagation();fire('onSettingsClicked');});
+  window.setOrbState=function(state,audio){if(!state)return;applyState(String(state).toLowerCase(),audio);};
+  window.updateState=window.setOrbState;
+  window.setAudioLevel=function(level){audioLevel=Math.min(level,1);};
+  window.setAudioFrequency=function(amp,pitchHz,bass,mid,high){if(currentState==='speaking')audioLevel=Math.min((bass||0)*.5+(mid||0)*.3,1);};
+  window.setConnectionStatus=function(status){if(status)statusText.textContent=String(status).toUpperCase();};
+  window.updateConnectionStatus=window.setConnectionStatus;
+  window.setLiveTime=function(){renderClock();};window.updateLiveTime=window.setLiveTime;
+  window.setPowerState=function(isOn){if(isOn){btnPower.classList.add('btn-active');labelPower.textContent='Active';labelPower.style.color='var(--hud-cyan)';}else{btnPower.classList.remove('btn-active');labelPower.textContent='Sleep';labelPower.style.color='';}};
+  window.updatePowerState=window.setPowerState;
+  window.setMicMuted=function(isMuted){btnMic.style.opacity=isMuted?.55:1;};
+  window.updateMicMuted=window.setMicMuted;
+  window.setScreenShareState=function(isSharing){if(isSharing){btnVision.classList.add('btn-active');labelVision.textContent='Vision On';labelVision.style.color='var(--hud-cyan)';}else{btnVision.classList.remove('btn-active');labelVision.textContent='Vision';labelVision.style.color='';}};
+  window.updateScreenShareState=window.setScreenShareState;
+  window.setOrbTheme=function(theme,hex){window.JarvisOrb.setTheme(theme);if(theme==='custom'&&hex)window.JarvisOrb.setBackground(hex);};
+  var THEMES={cyan:{p:'#AAAAAA',pb:'#D0D0D0',b:'#595959',be:'#656565'},lime:{p:'#A5A5A5',pb:'#D8D8D8',b:'#666666',be:'#808080'},emerald:{p:'#A5A5A5',pb:'#D8D8D8',b:'#666666',be:'#808080'},amber:{p:'#BFBFBF',pb:'#E8E8E8',b:'#878787',be:'#A7A7A7'},gold:{p:'#BFBFBF',pb:'#E8E8E8',b:'#878787',be:'#A7A7A7'},red:{p:'#707070',pb:'#A7A7A7',b:'#353535',be:'#707070'},crimson:{p:'#707070',pb:'#A7A7A7',b:'#353535',be:'#707070'},dark:{p:'#AAAAAA',pb:'#D0D0D0',b:'#656565',be:'#1E1E1E'},light:{p:'#AAAAAA',pb:'#D0D0D0',b:'#595959',be:'#656565'}};
+  function applyPalette(p){root.style.setProperty('--hud-cyan',p.p);root.style.setProperty('--hud-cyan-bright',p.pb);root.style.setProperty('--hud-blue',p.b);root.style.setProperty('--hud-blue-electric',p.be);root.style.setProperty('--accent',p.p);}
+  window.JarvisOrb={setState:window.setOrbState,setExternalAudio:function(amp,bass,high){window.setAudioLevel(Math.max(amp||0,bass||0,high||0));},setTheme:function(theme){var t=THEMES[(theme||'').toLowerCase()];if(t)applyPalette(t);},setBackground:function(hex){if(!/^#[0-9a-f]{6}$/i.test(hex))return;applyPalette({p:hex,pb:hex,b:hex,be:hex});},startListening:function(){window.setOrbState('listening');},startThinking:function(){window.setOrbState('thinking');},startSpeaking:function(){window.setOrbState('speaking');},stopSpeaking:function(){window.setOrbState('idle');},say:function(text){if(!orbCaption)return;var c=String(text||'').replace(/\s+/g,' ').trim().slice(0,140);if(!c)return;orbCaption.textContent=c.toUpperCase();orbCaption.style.color='var(--hud-cyan)';clearTimeout(window.__sayT);window.__sayT=setTimeout(function(){orbCaption.style.color='';},6000);}};
+  window.JarvisVisual={set:function(){}};
+  applyState('idle',0);
+})();
+</script>
+</body>
+</html>
