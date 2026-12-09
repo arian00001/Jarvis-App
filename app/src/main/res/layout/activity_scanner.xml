@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@drawable/bg_scanner_gradient">
+
+    <LinearLayout
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical" android:padding="16dp">
+        <ImageView
+            android:id="@+id/btnBack"
+            android:layout_width="44dp" android:layout_height="44dp"
+            android:background="@drawable/bg_back_circle" android:padding="12dp"
+            android:scaleType="centerInside" android:src="@drawable/ic_back_arrow" android:contentDescription="Back" />
+        <LinearLayout
+            android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:orientation="vertical" android:gravity="center">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="JARVIS SCANNER" android:textColor="#FFFFFF" android:textSize="18sp"
+                android:textStyle="bold" android:letterSpacing="0.04" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="Scan any QR code or barcode instantly" android:textColor="#AEAEAE" android:textSize="11sp" />
+        </LinearLayout>
+        <ImageView android:layout_width="44dp" android:layout_height="44dp" android:padding="8dp"
+            android:src="@drawable/ic_scanner_radar" android:contentDescription="Scanner" />
+    </LinearLayout>
+
+    <FrameLayout
+        android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:layout_marginStart="16dp" android:layout_marginEnd="16dp" android:layout_marginBottom="14dp">
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            app:cardBackgroundColor="#0A1305" app:cardCornerRadius="26dp" app:cardElevation="0dp"
+            app:strokeColor="#CECECE" app:strokeWidth="2dp">
+            <androidx.camera.view.PreviewView
+                android:id="@+id/previewView" android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+        </com.google.android.material.card.MaterialCardView>
+
+        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_gravity="top|center_horizontal" android:layout_marginTop="16dp"
+            android:orientation="horizontal" android:gravity="center" android:background="@drawable/bg_ready_pill"
+            android:paddingStart="14dp" android:paddingEnd="14dp" android:paddingTop="7dp" android:paddingBottom="7dp">
+            <View android:layout_width="8dp" android:layout_height="8dp" android:layout_marginEnd="6dp"
+                android:background="@drawable/dot_green" />
+            <TextView android:id="@+id/statusText" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="READY TO SCAN" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold" />
+        </LinearLayout>
+
+        <FrameLayout android:id="@+id/scanFrame" android:layout_width="238dp" android:layout_height="238dp"
+            android:layout_gravity="center">
+            <View android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/bg_scan_frame" />
+            <View android:id="@+id/scanLine" android:layout_width="match_parent" android:layout_height="5dp"
+                android:layout_gravity="top" android:background="@drawable/scan_line" />
+        </FrameLayout>
+
+        <TextView android:id="@+id/resultText" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_gravity="bottom" android:layout_marginStart="12dp" android:layout_marginEnd="12dp"
+            android:layout_marginBottom="12dp" android:background="@drawable/bg_glass_panel" android:padding="12dp"
+            android:textColor="#FFFFFF" android:textSize="12sp" android:maxLines="3" android:ellipsize="end" android:visibility="gone" />
+    </FrameLayout>
+
+    <!-- Torch and gallery: equal, full-size touch targets (56dp tall). -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:layout_marginStart="16dp" android:layout_marginEnd="16dp"
+        android:layout_marginBottom="12dp">
+        <LinearLayout android:id="@+id/btnFlash" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="56dp" android:orientation="horizontal" android:gravity="center_vertical"
+            android:background="@drawable/bg_pill_translucent" android:paddingStart="16dp" android:paddingEnd="12dp"
+            android:layout_marginEnd="10dp" android:clickable="true" android:focusable="true">
+            <ImageView android:layout_width="24dp" android:layout_height="24dp"
+                android:src="@drawable/ic_flashlight" android:contentDescription="Flashlight" />
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                android:layout_marginStart="10dp" android:text="Flashlight" android:textColor="#FFFFFF"
+                android:textSize="14sp" android:textStyle="bold" />
+            <androidx.appcompat.widget.SwitchCompat android:id="@+id/flashToggle"
+                android:layout_width="wrap_content" android:layout_height="wrap_content" android:checked="false"
+                app:thumbTint="#CECECE" app:trackTint="#4DCECECE" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/btnGallery" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="56dp" android:orientation="horizontal" android:gravity="center_vertical"
+            android:background="@drawable/bg_pill_translucent" android:paddingStart="16dp" android:paddingEnd="16dp"
+            android:clickable="true" android:focusable="true">
+            <ImageView android:layout_width="24dp" android:layout_height="24dp"
+                android:src="@drawable/ic_gallery" android:contentDescription="Gallery" />
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                android:layout_marginStart="10dp" android:text="Import" android:textColor="#FFFFFF"
+                android:textSize="14sp" android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Same dock geometry, order and colours as the main screen, so the bar never changes shape. -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical"
+        android:layout_marginStart="12dp" android:layout_marginEnd="12dp" android:layout_marginBottom="12dp"
+        android:background="@drawable/bg_jarvis_dock" android:paddingStart="6dp" android:paddingEnd="6dp"
+        android:paddingTop="6dp" android:paddingBottom="6dp">
+
+        <LinearLayout android:id="@+id/navHome" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:orientation="vertical" android:gravity="center"
+            android:paddingTop="8dp" android:paddingBottom="8dp" android:clickable="true" android:focusable="true">
+            <ImageView android:layout_width="22dp" android:layout_height="22dp"
+                android:src="@drawable/ic_nav_home2" android:contentDescription="Home" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Home"
+                android:textColor="#8A8A8A" android:textSize="11sp" android:layout_marginTop="2dp" />
+        </LinearLayout>
+
+        <LinearLayout android:id="@+id/navChat" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:orientation="vertical" android:gravity="center"
+            android:paddingTop="8dp" android:paddingBottom="8dp" android:clickable="true" android:focusable="true">
+            <ImageView android:layout_width="22dp" android:layout_height="22dp"
+                android:src="@drawable/ic_nav_chat2" android:contentDescription="Chat" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Chat"
+                android:textColor="#8A8A8A" android:textSize="11sp" android:layout_marginTop="2dp" />
+        </LinearLayout>
+
+        <LinearLayout android:id="@+id/navScan" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:orientation="vertical" android:gravity="center"
+            android:background="@drawable/bg_dock_item_active"
+            android:paddingTop="8dp" android:paddingBottom="8dp"
+            android:layout_marginStart="4dp" android:layout_marginEnd="4dp"
+            android:clickable="true" android:focusable="true">
+            <ImageView android:layout_width="22dp" android:layout_height="22dp"
+                android:src="@drawable/ic_nav_scan2" android:contentDescription="Scan" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Scan"
+                android:textColor="#0A1305" android:textSize="11sp" android:textStyle="bold"
+                android:layout_marginTop="2dp" />
+        </LinearLayout>
+
+        <LinearLayout android:id="@+id/navSettings" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:orientation="vertical" android:gravity="center"
+            android:paddingTop="8dp" android:paddingBottom="8dp" android:clickable="true" android:focusable="true">
+            <ImageView android:layout_width="22dp" android:layout_height="22dp"
+                android:src="@drawable/ic_nav_settings2" android:contentDescription="Settings" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Settings"
+                android:textColor="#8A8A8A" android:textSize="11sp" android:layout_marginTop="2dp" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>
