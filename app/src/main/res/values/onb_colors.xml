@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Gemini key onboarding palette (white + lime + soft mint) -->
+    <color name="onb_bg_top">#F8FCF5</color>
+    <color name="onb_bg_bottom">#E8E8E8</color>
+    <color name="onb_heading">#212121</color>
+    <color name="onb_body">#505050</color>
+    <color name="onb_glass">#F2FFFFFF</color>
+    <color name="onb_border">#D9D9D9</color>
+    <color name="onb_lime">#BEBEBE</color>
+    <color name="onb_green">#898989</color>
+    <color name="onb_mint">#E8E8E8</color>
+    <color name="onb_muted">#808080</color>
+</resources>
