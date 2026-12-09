@@ -27,6 +27,8 @@ jobs:
     env:
       # Creator key comes from a repository variable, never from committed source.
       JARVIS_CREATOR_KEY: ${{ vars.JARVIS_CREATOR_KEY }}
+      JARVIS_DEVELOPER_NAME: DEV STYLE
+      JARVIS_COPYRIGHT_OWNER: DEV STYLE
 
     steps:
       - name: Check out repository
@@ -129,11 +131,18 @@ jobs:
             git commit -m "Add the build signing key" || true
             git push origin HEAD:main || true
           fi
+          PASS=$(cat "$DIR/password.txt")
+          # verifyReleaseSecurityInputs requires the certificate fingerprint of the key
+          # that actually signs the APK, so it is read from the keystore itself.
+          CERT_SHA=$(keytool -list -v -keystore "$KS" -storetype PKCS12 -alias jarvis-dev -storepass "$PASS" \
+            | awk -F'SHA256: ' '/SHA256: / {print $2}' | head -1 | tr -d ' :' | tr '[:lower:]' '[:upper:]')
+          if [ -z "$CERT_SHA" ]; then echo "::error::Could not read the certificate fingerprint"; exit 1; fi
           {
             echo "JARVIS_RELEASE_STORE_FILE=$(pwd)/$KS"
-            echo "JARVIS_RELEASE_STORE_PASSWORD=$(cat "$DIR/password.txt")"
+            echo "JARVIS_RELEASE_STORE_PASSWORD=$PASS"
             echo "JARVIS_RELEASE_KEY_ALIAS=jarvis-dev"
-            echo "JARVIS_RELEASE_KEY_PASSWORD=$(cat "$DIR/password.txt")"
+            echo "JARVIS_RELEASE_KEY_PASSWORD=$PASS"
+            echo "JARVIS_RELEASE_CERT_SHA256=$CERT_SHA"
           } >> "$GITHUB_ENV"
 
       - name: Build the APK with the Gradle wrapper
