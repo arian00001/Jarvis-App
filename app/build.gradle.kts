@@ -36,8 +36,8 @@ android {
         applicationId = "com.jarvis.assistant"
         minSdk = 26
         targetSdk = 28
-        versionCode = 240
-        versionName = "3.0.5"
+        versionCode = 241
+        versionName = "3.0.6"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         externalNativeBuild {
             cmake { arguments += listOf("-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON", "-DANDROID_STL=c++_static") }
@@ -86,6 +86,11 @@ android {
 
     // JavaMail (android-mail + android-activation) ships duplicate META-INF notices.
     packaging {
+        // Compressed native libs + install-time extraction: the packaging every
+        // device accepts, including ones that reject uncompressed libs.
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += setOf("META-INF/NOTICE.md", "META-INF/LICENSE.md", "META-INF/LICENSE", "META-INF/NOTICE", "META-INF/DEPENDENCIES")
         }
