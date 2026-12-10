@@ -671,7 +671,7 @@ export default function App() {
     if (serverConfigured === false) {
       const ok = startBrowserVoiceRecognition("Voice Active (Speech Mode) — Speak Now");
       if (!ok) {
-        notify("Configure GEMINI_API_KEY in Secrets or use Command Core.");
+        notify("Add your Gemini API key in Connector & Hub \u2192 Gateway.");
         stopLiveSession("error");
       }
       return;
@@ -1249,7 +1249,7 @@ export default function App() {
         </header>
 
         {/* Main Dashboard Content */}
-        <main className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-7 items-center py-5 sm:py-6">
+        <main className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-7 items-end lg:items-center py-5 sm:py-6">
           {/* Primary Geometric HUD Column */}
           <div className="lg:col-span-7 flex flex-col justify-between gap-8 sm:gap-10">
             {/* ROW 1: Balanced Navigation Stack (Left) + Hologram & MIC Unit (Right) */}
@@ -1618,7 +1618,7 @@ export default function App() {
         {/* Live Status Toast Bar */}
         <div
           aria-live="polite"
-          className={`pointer-events-none fixed bottom-4 left-1/2 -translate-x-1/2 z-50 transition-opacity duration-300 ${
+          className={`pointer-events-none fixed bottom-[calc(env(safe-area-inset-bottom,0px)+10.5rem)] lg:bottom-4 left-1/2 -translate-x-1/2 z-50 transition-opacity duration-300 ${
             toast ? "opacity-100" : "opacity-0"
           }`}
         >
