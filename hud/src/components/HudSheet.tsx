@@ -781,11 +781,11 @@ export function HudSheet({
                               : "bg-amber-950/60 border-amber-400/50 text-amber-200"
                           }`}
                         >
-                          {serverConfigured || geminiKeyInput.trim() ? "Gemini Ready" : "Needs Secret Key"}
+                          {serverConfigured || geminiKeyInput.trim() ? "Gemini Ready" : "Needs API Key"}
                         </span>
                       </div>
                       <p className="text-xs text-slate-300/80 leading-relaxed">
-                        Choose your primary model, failover endpoint, and mobile APK backend server below.
+                        Choose your primary model, failover endpoint, and optional relay endpoint below.
                       </p>
                     </div>
 
@@ -1016,15 +1016,13 @@ export function HudSheet({
                     <div className="p-3.5 rounded-xl bg-[#081d22] border border-cyan-500/35 space-y-1.5">
                       <div className="flex items-center gap-2 font-mono text-xs text-cyan-200 uppercase">
                         <ShieldCheck className="w-4 h-4 text-emerald-300 shrink-0" />
-                        <span>Secure Credentials Architecture</span>
+                        <span>On-Device Credentials</span>
                       </div>
                       <p className="text-xs text-slate-300 leading-relaxed">
-                        Add your own <span className="font-mono text-cyan-200">GEMINI_API_KEY</span>,{" "}
+                        Every key — <span className="font-mono text-cyan-200">GEMINI_API_KEY</span>,{" "}
                         <span className="font-mono text-emerald-200">GITHUB_TOKEN</span>,{" "}
-                        <span className="font-mono text-cyan-200">VERCEL_TOKEN</span>, or{" "}
-                        <span className="font-mono text-amber-200">CLOUDFLARE_API_TOKEN</span> in{" "}
-                        <strong>Settings &rarr; Secrets</strong> (or server{" "}
-                        <span className="font-mono">.env</span>). Secrets remain server-side only and are never exposed in browser code.
+                        <span className="font-mono text-cyan-200">VERCEL_TOKEN</span>,{" "}
+                        <span className="font-mono text-amber-200">CLOUDFLARE_API_TOKEN</span> — is saved on this phone only and used straight by the app. JARVIS has no server, so nothing ever leaves your device.
                       </p>
                     </div>
 
@@ -1047,7 +1045,7 @@ export function HudSheet({
                                     {item.name}
                                   </div>
                                   <div className="font-mono text-[10px] text-slate-400 truncate">
-                                    Secret: {item.envVar}
+                                    On-device: {item.envVar}
                                   </div>
                                 </div>
                               </div>
@@ -1767,7 +1765,7 @@ export function HudSheet({
                         <span className="font-mono text-[11px] text-emerald-300 flex items-center gap-1">
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           <span>
-                            {serverConfigured ? "Fast Chat Ready" : "Needs Server Key"}
+                            {serverConfigured ? "Fast Chat Ready" : "Needs API Key"}
                           </span>
                         </span>
                       </div>
