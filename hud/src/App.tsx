@@ -32,7 +32,9 @@ import {
   VoiceOption,
 } from "./types";
 import { decodePcm24kToBuffer, floatTo16BitPcmBase64 } from "./utils/audio";
-import { apiUrl, liveWsUrl } from "./utils/api";
+import { apiUrl, getConfiguredBackendUrl, liveWsUrl } from "./utils/api";
+import { GeminiLiveSocket, buildLiveInstruction } from "./utils/geminiLive";
+import { directGeminiChat, getGeminiApiKey } from "./utils/geminiClient";
 import { isStopCommand } from "./utils/voiceIntelligence";
 import { useKeyboardInset } from "./hooks/useKeyboardInset";
 import {
@@ -494,19 +496,32 @@ export default function App() {
       setSendingText(true);
       setLiveStatus("thinking");
       try {
-        const res = await fetch(apiUrl("/api/chat"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+        const geminiKey = getGeminiApiKey();
+        let data: any;
+        if (geminiKey) {
+          data = await directGeminiChat({
             message: cleanText,
-            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-            tzOffsetMinutes: new Date().getTimezoneOffset(),
-            image: image ? { data: image.base64, mimeType: image.mimeType } : undefined,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data.error || "Failed to generate reply.");
+            image: image ? { data: image.base64, mimeType: image.mimeType } : null,
+            personality,
+            memories,
+            model: connector.geminiModel,
+            useSearchGrounding: Boolean(connector.useSearchGrounding),
+          });
+        } else {
+          const res = await fetch(apiUrl("/api/chat"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              message: cleanText,
+              timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+              tzOffsetMinutes: new Date().getTimezoneOffset(),
+              image: image ? { data: image.base64, mimeType: image.mimeType } : undefined,
+            }),
+          });
+          data = await res.json();
+          if (!res.ok) {
+            throw new Error(data.error || "Failed to generate reply.");
+          }
         }
         if (data.emotion) setEmotion(data.emotion);
         if (Array.isArray(data.memories)) setMemories(data.memories);
@@ -545,7 +560,7 @@ export default function App() {
         setSendingText(false);
       }
     },
-    [appendMessage, notify, openSheetWithTab, speakBrowserTts, voiceConfig.ttsEnabled]
+    [appendMessage, connector.geminiModel, connector.useSearchGrounding, memories, notify, openSheetWithTab, personality, speakBrowserTts, voiceConfig.ttsEnabled]
   );
 
   const startBrowserVoiceRecognition = useCallback(
@@ -668,12 +683,12 @@ export default function App() {
     setLiveStatus("connecting");
     notify("Connecting to Voice...");
 
-    if (serverConfigured === false) {
-      const ok = startBrowserVoiceRecognition("Voice Active (Speech Mode) — Speak Now");
-      if (!ok) {
-        notify("Add your Gemini API key in Connector & Hub \u2192 Gateway.");
-        stopLiveSession("error");
-      }
+    const liveKey = getGeminiApiKey();
+    if (!liveKey && !getConfiguredBackendUrl()) {
+      const hint = "Add your Gemini API key in Connecter \u2192 Gateway.";
+      notify(hint);
+      appendMessage("system", hint, "voice");
+      stopLiveSession("error");
       return;
     }
 
@@ -683,7 +698,13 @@ export default function App() {
       await outputCtx.resume();
       nextStartTimeRef.current = outputCtx.currentTime;
 
-      const ws = new WebSocket(liveWsUrl());
+      const ws = liveKey
+        ? (new GeminiLiveSocket({
+            apiKey: liveKey,
+            voiceName: selectedVoice,
+            systemPrompt: buildLiveInstruction(personality),
+          }) as unknown as WebSocket)
+        : new WebSocket(liveWsUrl());
       wsRef.current = ws;
 
       ws.onopen = () => {
@@ -804,6 +825,7 @@ export default function App() {
     appendMessage,
     liveStatus,
     notify,
+    personality,
     playIncomingPcm24k,
     selectedVoice,
     serverConfigured,
